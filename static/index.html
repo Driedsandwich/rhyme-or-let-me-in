@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rhyme or Let Me In</title>
+  <link rel="stylesheet" href="/static/layout.css">
+  <link rel="stylesheet" href="/static/themes/knit/theme.css">
+  <script src="/static/play.js" defer></script>
+</head>
+<body data-scene="arriving">
+  <div class="door" aria-hidden="true"><div class="door-leaf"></div><div class="door-leaf"></div></div>
+
+  <div class="shell">
+    <header class="masthead">
+      <h1>Rhyme <span>or Let Me In</span></h1>
+      <p class="scene-status" id="scene-status">Someone’s knocking</p>
+    </header>
+
+    <main>
+      <div class="stage">
+        <div class="portal">
+          <div class="portal-opening">
+            <div class="visitor">
+              <div class="horse-art" id="horse" role="img" aria-label="Mari, a grinning white horse skull in a riot of bright yarn, bells and pom-poms."></div>
+              <div class="ornaments" id="ornaments" aria-hidden="true"></div>
+            </div>
+            <div class="shutter" aria-hidden="true"></div>
+          </div>
+          <div class="portal-braid" aria-hidden="true"></div>
+          <button class="button skip" type="button" id="skip" hidden>Skip knock</button>
+        </div>
+
+        <section class="progress" aria-labelledby="round">
+          <h2 id="round">Round 1 of 3</h2>
+          <ol class="bolts" aria-label="Door bolts">
+            <li class="bolt"><span class="bolt-art" aria-hidden="true"></span><span class="sr-only">Bolt 1 open</span></li>
+            <li class="bolt"><span class="bolt-art" aria-hidden="true"></span><span class="sr-only">Bolt 2 open</span></li>
+            <li class="bolt"><span class="bolt-art" aria-hidden="true"></span><span class="sr-only">Bolt 3 open</span></li>
+          </ol>
+          <p class="stumbles" id="stumbles">1 stumble left</p>
+        </section>
+
+        <figure class="treats">
+          <div class="plate" aria-hidden="true"></div>
+          <figcaption id="plate-label">Welsh cakes</figcaption>
+        </figure>
+      </div>
+
+      <section class="card" aria-label="The visit">
+        <div id="challenge">
+          <div class="verse" id="verse" role="group" aria-label="Mari’s song">
+            <p id="line-one"></p>
+            <p id="line-two"></p>
+          </div>
+          <p class="rule" id="rule">Sing back an excuse that rhymes. Three good ones and she leaves. Two bad ones and she’s in.</p>
+          <form id="answer-form" novalidate>
+            <label class="sr-only" for="answer">Your excuse</label>
+            <div class="answer-row">
+              <input id="answer" name="line" type="text" aria-describedby="rule" autocomplete="off" placeholder="Type your excuse…" required>
+              <button type="submit" class="button primary" id="send" aria-disabled="true">Sing back</button>
+            </div>
+            <div class="actions">
+              <button class="quiet-button hint-button" id="hint" type="button" aria-disabled="true" aria-controls="hint-words">Give me a rhyme</button>
+              <button class="quiet-button" id="let-in" type="button" aria-disabled="true">Let her in</button>
+            </div>
+          </form>
+          <div class="hint-words" id="hint-words" role="status" aria-live="polite"></div>
+        </div>
+
+        <div class="outcome" id="outcome" hidden>
+          <h2 id="outcome-title"></h2>
+          <p class="farewell" id="farewell"></p>
+          <p class="award" id="award" hidden>
+            <span class="award-art" id="award-art" aria-hidden="true"></span>
+            <span><strong id="award-name"></strong> <span id="award-story"></span></span>
+          </p>
+          <button class="button primary" id="again" type="button">Another knock</button>
+        </div>
+
+        <div class="feedback" id="feedback" role="status" aria-live="polite" aria-atomic="true"></div>
+        <noscript><p class="feedback">Enable JavaScript and reload to play.</p></noscript>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
