@@ -1,71 +1,285 @@
 {
   "verses": [
-    ["My bells have been polishing tracks in the floor,","Now make me a gap and swing open that door!"],
-    ["My tassels could guide home a lost kite at night,","Unbolt me that door and improve on your light!"],
-    ["I knitted this scarf just to put on a show,","Come let in the finest nose out in the snow!"],
-    ["I taught my best curtsy to somebody's cat,","Now open the door for the head and the hat!"],
-    ["I've brought my own fork and it's starting to shake,","You'd better come rescue it now with some cake!"],
-    ["I carry my manners in one tiny seat,","The rest of my luggage is room for a treat!"],
-    ["My ribbons tied knots in the wind as I flew,","Now let the whole bundle indoors out of the blue!"],
-    ["I'd tap-dance for crumbs if the hour weren't so late,","Just open that door and point out the plate!"],
-    ["Your kitchen smells grand from the end of the dell,","I came to applaud it with one small bell!"],
-    ["My scarf takes up most of the crisp winter air,","I'll fold it up small if you fetch me a chair!"],
-    ["I borrowed my sparkle from one silver spoon,","Now let me come shine in your house like the moon!"],
-    ["My mittens are lined with the flashiest gold,","I'll lend you the left one if you let me out of the cold!"],
-    ["I trotted right past an entirely good train,","To come ask for cake in this excellent rain!"],
-    ["I lost my left slipper while chasing a fruit,","Come find me a warm spot to thaw out my boot!"],
-    ["I jingled so loudly they heard on the coast,","And still I came here for a corner of toast!"],
-    ["I powdered my nose with a snowflake for flair,","Come see how it sparkles right here on your stair!"],
-    ["I trotted right over a log with a slam,","Then lifted my nose and detected your jam!"],
-    ["My ribbons could hoist a whole bench to the sky,","But I'd settle for lifting a slice of your pie!"],
-    ["My bells are rehearsing a waltz with the breeze,","I'll call off the dance for a sliver of cheese!"],
-    ["I just heard the cake tell the kitchen to rock,","So lend me a rug for my silliest sock!"],
-    ["I've shaken the ice from my tassels for free,","So do me a favor and turn that old key!"],
-    ["My braids got themselves in a terrible snap,","I'll untangle the lot if you hang up my cap!"],
-    ["I packed my best slippers to wear on a boat,","But your rug will do fine if you take my coat!"],
-    ["I've polished my teeth and I'm ready to chew,","Go clear me a spot and I'll wipe off my shoe!"],
-    ["My hairdo has grounded a very small kite,","You'll need me indoors if you like the room bright!"],
-    ["The sleet's been embroidering spots of bright red,","Come see what a picture it's made of my head!"],
-    ["I dressed for a ball in a pom-pom crown,","Now open your door for the talk of the town!"],
-    ["I keep my best ribbons all tied on one side,","Make room and I'll give every tassel a ride!"],
-    ["My bells woke a very industrious mouse,","I'll whisper like that if you let me in your house!"],
-    ["I've gathered enough winter pomp for a tree,","I'll hang up my bells for a nice cup of tea!"],
-    ["I trimmed my best scarf with a satin flame,","Now call for dessert and remember my name!"],
-    ["I've polished my bells till the neighbors all hum,","I'll give you a rest if you spare me a crumb!"]
+    [
+      "My hat has a hat, and they're both on the floor.",
+      "They've fainted from hunger. Now open the door!"
+    ],
+    [
+      "I've stuffed so much fluff in my sleeves I could float.",
+      "Now open the door. You can hang up my coat!"
+    ],
+    [
+      "I've folded my scarf in a neat little square.",
+      "Now let me come in. It can cushion my chair!"
+    ],
+    [
+      "Your kitchen smells grand. I just bowed to the stew.",
+      "Go fetch me a bowl and I'll bow to you, too!"
+    ],
+    [
+      "I've brought my own fork and it's starting to shake,",
+      "You'd better come rescue it now with some cake!"
+    ],
+    [
+      "I ring and your windows reply with a hum.",
+      "I'll give you some peace if you spare me a crumb!"
+    ],
+    [
+      "My mittens are trimmed with a ribbon of gold.",
+      "The left one is yours. Let me in from the cold!"
+    ],
+    [
+      "My bells woke a mouse, and he knocked on the wall.",
+      "Now let me come in and I'll tiptoe the hall!"
+    ],
+    [
+      "I tripped on a log with my nose in the air.",
+      "Unbolt me and show me what jam you can spare!"
+    ],
+    [
+      "My bells are rehearsing a waltz with the breeze,",
+      "I'll call off the dance for a sliver of cheese!"
+    ],
+    [
+      "I brought a big suitcase. I've nothing to pack.",
+      "Come fill it with buns. Let's start with a stack!"
+    ],
+    [
+      "I jingled the snow off the roof of your shed.",
+      "Now open the door and go butter me bread!"
+    ],
+    [
+      "I tap-danced your doormat right out to the gate.",
+      "Now open the door and heap buns on my plate!"
+    ],
+    [
+      "The wind tied my ribbons in bows as it blew.",
+      "Now open the door and the bows can come too!"
+    ],
+    [
+      "My ribbons shot up like two flags in the sky.",
+      "That's how I salute you. Now hand me the pie!"
+    ],
+    [
+      "My braids froze so stiff they can prop up my hat.",
+      "Now let me come in and I'll thaw on your mat!"
+    ],
+    [
+      "I've polished my teeth till they shine like a plate.",
+      "Go pile up the buns. I've been hungry since eight!"
+    ],
+    [
+      "My sock has a hole with a hoof poking through.",
+      "Now let me come in. That poor hoof's turning blue!"
+    ],
+    [
+      "I powdered my nose with a snowflake for flair.",
+      "Now let me come in. It'll melt on the stair!"
+    ],
+    [
+      "My tassels have tickled your snowman all night.",
+      "Unbolt me and let me come in for a bite!"
+    ],
+    [
+      "I raced the last train and I won by a nose.",
+      "Now give me some cake or I'll stand here and pose!"
+    ],
+    [
+      "The sleet stuck like sequins all over my head.",
+      "Now let me come in where a horse can get fed!"
+    ],
+    [
+      "I winked at myself in a shiny soup spoon.",
+      "Now open your door. I need soup in it soon!"
+    ],
+    [
+      "My left boot's asleep in a snowbank tonight.",
+      "Now let me come in. I can hop for a bite!"
+    ],
+    [
+      "My ribbons are woven in one giant braid.",
+      "Now open the door for a one-horse parade!"
+    ],
+    [
+      "My scarf is so long there's a yard in the snow.",
+      "So open the door and in both of us go!"
+    ],
+    [
+      "I taught my best curtsy to somebody's cat,",
+      "Now open the door for the head and the hat!"
+    ],
+    [
+      "A kite took a dive and got stuck in my hair.",
+      "Now let me come in. We'll untangle it there!"
+    ],
+    [
+      "I'm hung with more tinsel than fits on a tree.",
+      "I'll trade you the lot for a nice cup of tea!"
+    ],
+    [
+      "My crown has a pom-pom that bobs when I run.",
+      "Now open the door and go butter a bun!"
+    ],
+    [
+      "I shook out my tassels. Your step's an ice rink.",
+      "Now turn that old key and pour me a drink!"
+    ],
+    [
+      "I stitched a silk flame on my scarf for acclaim.",
+      "Now bring me a cake, and in icing, my name!"
+    ]
   ],
   "hints": {
-    "door": ["floor", "more", "pour"],
-    "light": ["bright", "night", "tight"],
-    "snow": ["glow", "slow", "throw"],
-    "hat": ["cat", "flat", "mat"],
-    "cake": ["bake", "break", "shake"],
-    "treat": ["heat", "seat", "sweet"],
-    "blue": ["crew", "flew", "glue"],
-    "plate": ["date", "gate", "late"],
-    "bell": ["sell", "smell", "tell"],
-    "chair": ["air", "bear", "share"],
-    "moon": ["soon", "spoon", "tune"],
-    "cold": ["fold", "gold", "hold"],
-    "rain": ["chain", "drain", "train"],
-    "boot": ["fruit", "root", "suit"],
-    "toast": ["boast", "coast", "roast"],
-    "stair": ["fair", "hair", "pair"],
-    "jam": ["clam", "ham", "slam"],
-    "pie": ["dry", "fly", "sky"],
-    "cheese": ["breeze", "knees", "sneeze"],
-    "sock": ["block", "clock", "knock"],
-    "key": ["bee", "free", "tree"],
-    "cap": ["lap", "nap", "snap"],
-    "coat": ["boat", "float", "goat"],
-    "shoe": ["chew", "new", "stew"],
-    "bright": ["bite", "kite", "white"],
-    "head": ["bed", "red", "spread"],
-    "town": ["crown", "down", "gown"],
-    "ride": ["bride", "side", "slide"],
-    "house": ["blouse", "mouse", "spouse"],
-    "tea": ["bee", "free", "tree"],
-    "name": ["flame", "game", "same"],
-    "crumb": ["drum", "hum", "plum"]
+    "door": [
+      "more",
+      "pour",
+      "shore"
+    ],
+    "bite": [
+      "bright",
+      "kite",
+      "light"
+    ],
+    "go": [
+      "blow",
+      "flow",
+      "glow"
+    ],
+    "hat": [
+      "flat",
+      "mat",
+      "rat"
+    ],
+    "cake": [
+      "bake",
+      "break",
+      "lake"
+    ],
+    "stack": [
+      "back",
+      "black",
+      "snack"
+    ],
+    "too": [
+      "blue",
+      "crew",
+      "shoe"
+    ],
+    "plate": [
+      "date",
+      "late",
+      "wait"
+    ],
+    "chair": [
+      "air",
+      "bear",
+      "share"
+    ],
+    "soon": [
+      "tune",
+      "moon",
+      "noon"
+    ],
+    "cold": [
+      "fold",
+      "hold",
+      "sold"
+    ],
+    "pose": [
+      "rose",
+      "toes",
+      "clothes"
+    ],
+    "bread": [
+      "bed",
+      "head",
+      "sled"
+    ],
+    "stair": [
+      "fair",
+      "hair",
+      "pair"
+    ],
+    "spare": [
+      "bear",
+      "care",
+      "chair"
+    ],
+    "pie": [
+      "dry",
+      "fly",
+      "cry"
+    ],
+    "cheese": [
+      "knees",
+      "sneeze",
+      "freeze"
+    ],
+    "blue": [
+      "crew",
+      "flew",
+      "glue"
+    ],
+    "drink": [
+      "pink",
+      "sink",
+      "wink"
+    ],
+    "mat": [
+      "cat",
+      "flat",
+      "rat"
+    ],
+    "coat": [
+      "boat",
+      "goat",
+      "note"
+    ],
+    "eight": [
+      "gate",
+      "late",
+      "wait"
+    ],
+    "there": [
+      "air",
+      "bear",
+      "care"
+    ],
+    "fed": [
+      "bread",
+      "red",
+      "sled"
+    ],
+    "bun": [
+      "fun",
+      "sun",
+      "won"
+    ],
+    "parade": [
+      "grade",
+      "shade",
+      "paid"
+    ],
+    "hall": [
+      "call",
+      "fall",
+      "tall"
+    ],
+    "tea": [
+      "bee",
+      "free",
+      "sea"
+    ],
+    "name": [
+      "fame",
+      "flame",
+      "game"
+    ],
+    "crumb": [
+      "drum",
+      "plum",
+      "gum"
+    ]
   },
   "farewells": {
     "turned_away": [
@@ -100,21 +314,85 @@
     "no_rhyme": "Say the highlighted word aloud, then try an ending that sounds like it."
   },
   "ornaments": [
-    {"id":"pink-bow","name":"Party Bow","story":"Swiped from a birthday gift she insisted was for her."},
-    {"id":"lime-tassel","name":"Lime Tassel","story":"Rescued from a cushion that lost an argument with a chair."},
-    {"id":"doughnut","name":"Doughnut Brooch","story":"Won in a staring contest with a bakery window."},
-    {"id":"blue-pom","name":"Blue Pom-Pom","story":"Retired from a hat that couldn't keep up."},
-    {"id":"frog","name":"Pocket Frog","story":"A tiny knitted guest who always says yes to seconds."},
-    {"id":"purple-star","name":"Glitter Star","story":"Awarded to herself for outstanding work at the door."},
-    {"id":"fried-egg","name":"Felt Fried Egg","story":"From a breakfast she was only supposed to admire."},
-    {"id":"duck","name":"Lucky Duck","story":"Pulled from a pond fair and promoted to headwear."},
-    {"id":"disco-ball","name":"Disco Ball","story":"The last dancer at a party that ended hours ago."},
-    {"id":"strawberry","name":"Felt Strawberry","story":"Picked from a tea cozy at the height of winter."},
-    {"id":"beetle","name":"Beetle Pin","story":"Found inspecting the sequins in somebody else's hallway."},
-    {"id":"rainbow","name":"Wool Rainbow","story":"Knitted to settle an argument with a cloud."},
-    {"id":"flamingo","name":"Pink Flamingo","story":"The only lawn ornament willing to travel."},
-    {"id":"cactus","name":"Felt Cactus","story":"A souvenir from a windowsill with excellent central heating."},
-    {"id":"fish","name":"Sequin Fish","story":"Caught in a puddle that looked suspiciously like a handbag."},
-    {"id":"red-bell","name":"Red Jingle Bell","story":"Added so the other bells wouldn't have to jingle alone."}
+    {
+      "id": "pink-bow",
+      "name": "Party Bow",
+      "story": "Swiped from a birthday gift she insisted was for her."
+    },
+    {
+      "id": "lime-tassel",
+      "name": "Lime Tassel",
+      "story": "Rescued from a cushion that lost an argument with a chair."
+    },
+    {
+      "id": "doughnut",
+      "name": "Doughnut Brooch",
+      "story": "Won in a staring contest with a bakery window."
+    },
+    {
+      "id": "blue-pom",
+      "name": "Blue Pom-Pom",
+      "story": "Retired from a hat that couldn't keep up."
+    },
+    {
+      "id": "frog",
+      "name": "Pocket Frog",
+      "story": "A tiny knitted guest who always says yes to seconds."
+    },
+    {
+      "id": "purple-star",
+      "name": "Glitter Star",
+      "story": "Awarded to herself for outstanding work at the door."
+    },
+    {
+      "id": "fried-egg",
+      "name": "Felt Fried Egg",
+      "story": "From a breakfast she was only supposed to admire."
+    },
+    {
+      "id": "duck",
+      "name": "Lucky Duck",
+      "story": "Pulled from a pond fair and promoted to headwear."
+    },
+    {
+      "id": "disco-ball",
+      "name": "Disco Ball",
+      "story": "The last dancer at a party that ended hours ago."
+    },
+    {
+      "id": "strawberry",
+      "name": "Felt Strawberry",
+      "story": "Picked from a tea cozy at the height of winter."
+    },
+    {
+      "id": "beetle",
+      "name": "Beetle Pin",
+      "story": "Found inspecting the sequins in somebody else's hallway."
+    },
+    {
+      "id": "rainbow",
+      "name": "Wool Rainbow",
+      "story": "Knitted to settle an argument with a cloud."
+    },
+    {
+      "id": "flamingo",
+      "name": "Pink Flamingo",
+      "story": "The only lawn ornament willing to travel."
+    },
+    {
+      "id": "cactus",
+      "name": "Felt Cactus",
+      "story": "A souvenir from a windowsill with excellent central heating."
+    },
+    {
+      "id": "fish",
+      "name": "Sequin Fish",
+      "story": "Caught in a puddle that looked suspiciously like a handbag."
+    },
+    {
+      "id": "red-bell",
+      "name": "Red Jingle Bell",
+      "story": "Added so the other bells wouldn't have to jingle alone."
+    }
   ]
 }

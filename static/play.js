@@ -142,13 +142,14 @@ function render(current, animate = false) {
   byId("challenge").hidden = over;
   byId("outcome").hidden = !over;
   byId("horse").setAttribute("aria-hidden", String(over && current.outcome !== "came_in"));
-  byId("round").textContent = `Round ${current.round} of 3`;
-  byId("stumbles").textContent = current.stumbled ? "No stumbles left" : "1 stumble left";
+  byId("round").textContent = `${current.answers.length} of 3 bolted`;
+  byId("stumbles").textContent = current.stumbled ? "No misses left" : "1 miss left";
   bolts.forEach((bolt, index) => {
     const closed = index < current.answers.length;
     bolt.classList.toggle("is-set", closed);
     bolt.lastElementChild.textContent = `Bolt ${index + 1} ${closed ? "set" : "open"}`;
   });
+  byId("stumbles").hidden = over;
   door.classList.toggle("horse-nearer", current.events.some((event) => event.kind === "stumble"));
   renderOrnaments(current, entering);
 
@@ -165,7 +166,7 @@ function render(current, animate = false) {
   const rhymeWord = document.createElement("strong");
   rhymeWord.textContent = `“${target}”`;
   byId("rule").replaceChildren(
-    "Sing back an excuse that rhymes with ", rhymeWord, ". Three good ones and she leaves. Two bad ones and she’s in."
+    "Sing back one line that rhymes with ", rhymeWord, ". Any excuse will do. Three rhymes bolt the door; two misses and she’s in."
   );
   renderRhymeHelp(current);
 }

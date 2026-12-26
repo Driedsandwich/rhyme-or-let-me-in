@@ -320,3 +320,7 @@ body[data-scene="away"] :is(.visitor, .tail-snag) { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Keep the rhyme word on the same line as the rest of its verse. */
+.verse p { text-wrap: balance; }
+@media (min-width: 900px) { .verse p { font-size: 1.75rem; } }
