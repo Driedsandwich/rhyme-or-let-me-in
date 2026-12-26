@@ -14,6 +14,16 @@ const sessionKey = "mari-visit";
 let visit;
 let busy = false;
 let knockTimer;
+let plateTimer;
+const cakeBiteTime = 1100;
+
+// Hooks down the mane and cape, clear of the eyes, nostrils and teeth.
+const ornamentHooks = [
+  [75, 26], [22, 38], [77, 40], [27, 23],
+  [17, 49], [71, 17], [76, 59], [24, 57],
+  [38, 15], [87, 32], [16, 30], [66, 62],
+  [84, 49], [31, 62], [87, 56], [16, 58]
+];
 
 async function request(path, method = "GET", data) {
   const options = {method};
@@ -64,7 +74,21 @@ function startKnock() {
   byId("scene-status").textContent = "Someone’s knocking";
   door.classList.add("shutter-closed", "knocking");
   skip.hidden = false;
-  knockTimer = setTimeout(() => openPeephole(document.activeElement === skip), 640);
+  knockTimer = setTimeout(() => openPeephole(document.activeElement === skip), 360);
+}
+
+function setPlate(empty) {
+  clearTimeout(plateTimer);
+  door.dataset.empty = String(empty);
+  byId("plate-label").textContent = empty ? "Empty plate" : "Welsh cakes";
+}
+
+function react(reaction) {
+  if (door.dataset.reaction === reaction) {
+    delete door.dataset.reaction;
+    void door.offsetWidth;
+  }
+  door.dataset.reaction = reaction;
 }
 
 function highlight(line, target) {
@@ -86,10 +110,23 @@ function renderOrnaments(current, entering) {
   const currentIds = current.horse.ornaments.map((ornament) => ornament.id);
   if (container.dataset.ids === currentIds.join()) return;
   container.dataset.ids = currentIds.join();
+  const hooks = new Map();
   const pieces = currentIds.map((id, index) => {
+    if (!hooks.has(id)) hooks.set(id, {slot: hooks.size, copies: 0});
+    const hook = hooks.get(id);
+    const [x, y] = ornamentHooks[hook.slot % ornamentHooks.length];
+    const copy = hook.copies++;
+    const offset = Math.min(4, copy * 2.2);
+    const direction = copy % 2 ? 1 : -1;
+    const size = Math.max(.55, 1 - copy * .13);
     const piece = document.createElement("span");
     piece.className = "trinket";
     piece.dataset.ornament = id;
+    piece.style.left = `${x + direction * offset}%`;
+    piece.style.top = `${y + offset * .55}%`;
+    piece.style.width = `${13 * size}%`;
+    piece.style.height = `${8.7 * size}%`;
+    piece.style.rotate = `${(x < 50 ? -13 : 15) + direction * offset * 5}deg`;
     if (entering && index === currentIds.lastIndexOf(current.award.id)) {
       piece.classList.add("fresh");
     }
@@ -98,9 +135,10 @@ function renderOrnaments(current, entering) {
   container.replaceChildren(...pieces);
 }
 
-function render(current, entering = false) {
+function render(current, animate = false) {
   visit = current;
   const over = current.state === "over";
+  const entering = animate && !reducedMotion.matches && current.outcome === "came_in";
   byId("challenge").hidden = over;
   byId("outcome").hidden = !over;
   byId("horse").setAttribute("aria-hidden", String(over && current.outcome !== "came_in"));
@@ -115,11 +153,11 @@ function render(current, entering = false) {
   renderOrnaments(current, entering);
 
   if (over) {
-    renderOutcome(current);
+    renderOutcome(current, entering, animate && !reducedMotion.matches);
     return;
   }
-  door.classList.remove("door-swing");
-  byId("plate-label").textContent = "Welsh cakes";
+  door.classList.remove("entering", "departing");
+  setPlate(false);
   if (door.dataset.scene !== "arriving") openPeephole();
   const {line1, line2, target} = current.verse;
   byId("line-one").textContent = line1;
@@ -132,7 +170,7 @@ function render(current, entering = false) {
   renderRhymeHelp(current);
 }
 
-function renderOutcome(current) {
+function renderOutcome(current, entering, animate) {
   openPeephole();
   const endings = {
     turned_away: ["away", "Mari has left", "You turned her away!"],
@@ -143,9 +181,11 @@ function renderOutcome(current) {
   const [scene, status, title] = endings[current.outcome];
   const inside = scene === "inside";
   door.dataset.scene = scene;
-  door.classList.toggle("door-swing", inside);
+  door.classList.toggle("entering", entering);
+  door.classList.toggle("departing", animate && current.outcome === "turned_away");
   byId("scene-status").textContent = status;
-  byId("plate-label").textContent = inside ? "Empty plate" : "Welsh cakes";
+  setPlate(inside && !entering);
+  if (entering) plateTimer = setTimeout(() => setPlate(true), cakeBiteTime);
   byId("outcome-title").textContent = title;
   byId("farewell").textContent = current.farewell || "";
   byId("award").hidden = !current.award;
@@ -162,14 +202,13 @@ function showResult(current, target) {
   let text = "";
   let tone = "";
   if (result?.kind === "answer") {
+    react("sulk");
     const rhyme = result.reason === "perfect" ? "Perfect rhyme" : "Near rhyme";
     text = `${rhyme}: ${result.ending} / ${target}. Bolt ${result.round} set.`;
     tone = "good";
   } else if (result?.kind === "stumble") {
-    door.classList.remove("laughing");
-    void door.offsetWidth;
-    door.classList.add("laughing");
     const retry = result.reason === "too_long" || result.reason === "unknown_word";
+    if (!retry) react("laugh");
     const reaction = retry ? "Free retry." : "Mari laughs and leans closer.";
     text = `${reaction} ${result.help}`;
     tone = "stumble";
@@ -196,6 +235,8 @@ function showResult(current, target) {
 async function start(resume = false) {
   if (busy) return;
   setBusy(true);
+  delete door.dataset.reaction;
+  document.querySelector(".trinket.fresh")?.classList.remove("fresh");
   announce("");
   feedbackBox.classList.remove("sr-only");
   hintsBox.textContent = "";
@@ -241,7 +282,7 @@ async function act(action, data) {
   const {id, verse: {target}} = visit;
   try {
     const current = await request(`/api/visits/${id}/${action}`, "POST", data);
-    render(current, current.outcome === "came_in");
+    render(current, action !== "hint");
     if (action !== "hint") showResult(current, target);
     if (current.state === "over") {
       again.focus();
@@ -284,6 +325,10 @@ byId("let-in").addEventListener("click", () => act("let-in"));
 skip.addEventListener("click", () => openPeephole(true));
 again.addEventListener("click", () => start());
 reducedMotion.addEventListener("change", () => {
-  if (reducedMotion.matches && door.dataset.scene === "arriving") openPeephole();
+  if (!reducedMotion.matches) return;
+  if (door.dataset.scene === "arriving") openPeephole(document.activeElement === skip);
+  if (door.dataset.scene === "inside") setPlate(true);
+  door.classList.remove("entering", "departing");
+  document.querySelector(".trinket.fresh")?.classList.remove("fresh");
 });
 start(true);
