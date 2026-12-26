@@ -1,0 +1,129 @@
+html { scrollbar-gutter: stable; }
+
+.replay-notice,
+.replay-controls {
+  position: relative;
+  background: var(--panel);
+  border: 1px dashed var(--edge);
+  border-radius: 10px 7px 11px 8px;
+}
+
+.replay-notice {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 18px;
+  margin-bottom: 12px;
+  padding: 8px 14px;
+  color: var(--soft-ink);
+  font-size: .875rem;
+}
+
+.replay-notice strong { color: var(--ink); }
+.replay-notice a {
+  color: var(--focus);
+  font-weight: 750;
+  text-underline-offset: .2em;
+}
+
+.masthead::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #2b153dca;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.replay-controls {
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  width: min(100%, 852px);
+  margin: 30px auto 0;
+  padding: 8px 12px;
+}
+
+.recording-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: .875rem;
+  font-weight: 750;
+}
+
+.recording-picker select {
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+}
+
+.replay-buttons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.replay-buttons .button { padding-inline: 9px; font-size: .875rem; }
+.replay-buttons .button[aria-disabled="true"] {
+  color: var(--muted-ink);
+  background: var(--panel);
+  cursor: default;
+}
+
+#step-counter {
+  margin-left: auto;
+  color: var(--soft-ink);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-card { padding-block-end: clamp(16px, 2vw, 24px); }
+.replay-card .song-credit { margin: 6px 0 0; }
+.recorded-answer { margin-top: 12px; color: var(--ink); }
+.recorded-answer strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted-ink);
+  font-size: .8125rem;
+}
+.replay-card .hint-words { margin-top: 8px; }
+body[data-scene="inside"] .threshold { display: none; }
+
+.shutter-closed .visitor-space,
+.shutter-closed .tail-snag { visibility: hidden; }
+
+body[data-playing="false"] :is(.fairy-lights i, .horse-bell, .horse-mouth),
+body[data-playing="false"]:not(.entering) .puppet { animation: none; }
+
+body[data-playing="false"]:not(.entering):not(.departing)
+  :is(.door-leaf, .shutter, .visitor, .bolt-art),
+body[data-playing="false"]:not(.entering) .plate::after { transition: none; }
+
+@media (min-width: 731px) {
+  .portal { width: clamp(320px, 35vw, 440px); }
+  .stage { margin-top: 34px; }
+}
+
+@media (max-width: 730px) {
+  .replay-notice { padding: 6px 10px; font-size: .8125rem; }
+  .scene-status { max-width: 40%; }
+  .replay-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    margin-top: 19px;
+  }
+  .recording-picker select { width: 100%; }
+  #step-counter { grid-area: 1 / 2; }
+  .replay-buttons { grid-column: 1 / -1; }
+}

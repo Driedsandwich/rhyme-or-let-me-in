@@ -69,7 +69,8 @@ class VisitStore:
         }
 
     def read_horse(self):
-        with self.write() as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("BEGIN")
             return self.horse(db)
 
     def create(self):
@@ -109,7 +110,14 @@ class VisitStore:
 
     def act(self, db, current, record, action, body, now):
         if action == "answer":
-            line = json_body(body, {"line"})["line"]
+            data = json_body(body, {"line"}, optional={"after"})
+            line, after = data["line"], data.get("after")
+            if after is not None and type(after) is not int:
+                raise ApiError(400, "invalid_after",
+                               "Send after as the number of the last event you saw.")
+            if after is not None and after != len(record["events"]):
+                raise ApiError(409, "stale_turn",
+                               "Mari has moved on. Read the visit again, then sing back.")
             if not isinstance(line, str) or "\n" in line or "\r" in line:
                 raise ApiError(400, "invalid_line", "Send your excuse as one line of text.")
             current, events = match.answer(current, line, self.lexicon, BLOCKED, now)
@@ -178,7 +186,7 @@ class VisitStore:
         }
 
 
-def json_body(body, keys, *, allow_empty=False):
+def json_body(body, keys, *, optional=frozenset(), allow_empty=False):
     message = ("Send a JSON object with one line field."
                if keys else "Send an empty body or an empty JSON object.")
     if not body and allow_empty:
@@ -187,7 +195,7 @@ def json_body(body, keys, *, allow_empty=False):
         value = json.loads(body.decode("utf-8"))
     except (UnicodeError, ValueError, RecursionError):
         raise ApiError(400, "invalid_json", message) from None
-    if not isinstance(value, dict) or value.keys() != keys:
+    if not isinstance(value, dict) or not keys <= value.keys() <= keys | optional:
         raise ApiError(400, "invalid_shape", message)
     if any(isinstance(item, str) and re.search(r"[\ud800-\udfff]", item)
            for item in value.values()):
@@ -291,7 +299,10 @@ class PlayHandler(BaseHTTPRequestHandler):
                      json.dumps(payload, ensure_ascii=True).encode("utf-8"))
 
     def respond(self, status, content_type, payload):
-        self.send_response(HTTPStatus(status))
+        status = HTTPStatus(status)
+        self.log_request(status)
+        self.send_response_only(status)
+        self.send_header("Date", self.date_time_string())
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")

@@ -319,7 +319,7 @@ byId("answer-form").addEventListener("submit", (event) => {
     answerInput.focus();
     return;
   }
-  act("answer", {line: answerInput.value});
+  act("answer", {line: answerInput.value, after: visit.events.length});
 });
 byId("hint").addEventListener("click", () => act("hint"));
 byId("let-in").addEventListener("click", () => act("let-in"));

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Visit Replay | Rhyme or Let Me In</title>
+  <link rel="stylesheet" href="layout.css">
+  <link rel="stylesheet" href="themes/knit/theme.css">
+  <link rel="stylesheet" href="replay.css">
+  <script src="replay_data.js" defer></script>
+  <script src="replay.js" defer></script>
+</head>
+<body data-scene="arriving" data-playing="false">
+  <div class="door" aria-hidden="true">
+    <div class="door-leaf"></div><div class="door-leaf"></div>
+  </div>
+
+  <div class="shell">
+    <aside class="replay-notice" aria-label="About this replay">
+      <p><strong>Recorded visit</strong> · Offline replay of a past game.</p>
+      <a id="live-link" data-live-url="http://127.0.0.1:8790/">Play the live game <span aria-hidden="true">↗</span></a>
+    </aside>
+
+    <header class="masthead">
+      <h1>Rhyme <span>or Let Me In</span></h1>
+      <p class="scene-status" id="scene-status">Someone’s knocking</p>
+      <div class="fairy-lights" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+    </header>
+
+    <main>
+      <section class="replay-controls" aria-label="Replay controls" hidden>
+        <div class="recording-picker">
+          <label for="recording">Visit</label>
+          <select id="recording"></select>
+        </div>
+        <div class="replay-buttons">
+          <button class="button primary" id="play" type="button" aria-keyshortcuts="Space">Play</button>
+          <button class="button" id="back" type="button" aria-keyshortcuts="ArrowLeft">Back</button>
+          <button class="button" id="next" type="button" aria-keyshortcuts="ArrowRight">Next</button>
+          <button class="button" id="restart" type="button" aria-keyshortcuts="Home">Restart</button>
+        </div>
+        <p id="step-counter"></p>
+      </section>
+      <p class="sr-only" id="announcement" role="status" aria-live="polite" aria-atomic="true"></p>
+
+      <div class="stage" id="stage" hidden>
+        <div class="portal">
+          <div class="portal-opening">
+            <div class="shutter" aria-hidden="true"></div>
+          </div>
+          <div class="portal-braid" aria-hidden="true"></div>
+          <div class="visitor-space">
+            <div class="visitor">
+              <div class="puppet">
+                <div class="horse-art" id="horse" role="img" aria-label="Mari, a grinning white horse skull in a riot of bright yarn, bells and pom-poms."></div>
+                <div class="horse-mouth" aria-hidden="true"></div>
+                <div class="horse-bell bell-left" aria-hidden="true"></div>
+                <div class="horse-bell bell-right" aria-hidden="true"></div>
+                <div class="horse-brows" aria-hidden="true"></div>
+                <div class="ornaments" id="ornaments" aria-hidden="true"></div>
+              </div>
+            </div>
+          </div>
+          <span class="tail-snag" aria-hidden="true"></span>
+        </div>
+
+        <section class="progress" aria-labelledby="round">
+          <h2 id="round">0 of 3 bolted</h2>
+          <ol class="bolts" aria-label="Door bolts">
+            <li class="bolt"><span class="bolt-art" aria-hidden="true"></span><span class="sr-only">Bolt 1 open</span></li>
+            <li class="bolt"><span class="bolt-art" aria-hidden="true"></span><span class="sr-only">Bolt 2 open</span></li>
+            <li class="bolt"><span class="bolt-art" aria-hidden="true"></span><span class="sr-only">Bolt 3 open</span></li>
+          </ol>
+          <p class="stumbles" id="stumbles">1 miss left</p>
+        </section>
+
+        <figure class="treats">
+          <div class="plate" aria-hidden="true"></div>
+          <div class="crumbs" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+          <figcaption id="plate-label">Welsh cakes</figcaption>
+        </figure>
+      </div>
+
+      <section class="card replay-card" aria-label="The visit">
+        <p id="replay-message" class="verse">No visit recordings are available.</p>
+        <div id="challenge" hidden>
+          <div class="verse" id="verse" role="group" aria-label="Mari’s song">
+            <p id="line-one"></p>
+            <p id="line-two"></p>
+          </div>
+          <p class="rule song-credit" id="song-credit" hidden></p>
+          <p class="hint-words" id="hint-words" hidden></p>
+          <p class="recorded-answer" id="recorded-answer" hidden>
+            <strong>Recorded reply</strong>
+            <span id="answer-text"></span>
+          </p>
+          <p class="feedback" id="feedback" hidden></p>
+        </div>
+
+        <div class="outcome" id="outcome" hidden>
+          <h2 id="outcome-title"></h2>
+          <p class="farewell" id="farewell"></p>
+          <p class="award" id="award" hidden>
+            <span class="award-art" id="award-art" aria-hidden="true"></span>
+            <span><strong id="award-name"></strong> <span id="award-story"></span></span>
+          </p>
+          <p class="feedback" id="ending-feedback" hidden></p>
+        </div>
+        <noscript><p class="feedback">Enable JavaScript to watch a recorded visit.</p></noscript>
+      </section>
+      <div class="threshold" id="threshold" aria-hidden="true" hidden>
+        <i></i><i></i><i></i>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
