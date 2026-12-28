@@ -14,7 +14,7 @@ import time
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from mari import match, rhyme
+from mari import match, mcp, rhyme
 
 
 ROOT = Path(__file__).resolve().parent
@@ -223,6 +223,9 @@ class PlayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.dispatch()
 
+    def do_DELETE(self):
+        self.dispatch()
+
     def send_error(self, code, message=None, explain=None):
         self.respond_json(code, {"error": {"code": "http_error",
                                            "message": "Open the door or use a supported API route."}})
@@ -230,6 +233,10 @@ class PlayHandler(BaseHTTPRequestHandler):
     def dispatch(self):
         try:
             path = unquote(urlsplit(self.path).path, errors="strict")
+            if path in {"/mcp", "/llms.txt"}:
+                return mcp.serve(self, path, ApiError)
+            if self.command == "DELETE":
+                return self.send_error(501)
             if path.startswith("/api/"):
                 if self.headers.get("Sec-Fetch-Site") == "cross-site":
                     raise ApiError(403, "local_only", "Open the app on this computer to play.")
