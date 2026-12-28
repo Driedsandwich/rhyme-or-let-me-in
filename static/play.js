@@ -111,8 +111,13 @@ function renderRhymeHelp(current) {
   if (hintsBox.textContent !== words) hintsBox.textContent = words;
 }
 
+let shownOrnaments = 0;
+
 function renderHorse(horse, entering = false, award) {
   const count = horse.ornament_count;
+  // Replies can arrive out of order, and the horse never loses an ornament.
+  if (count < shownOrnaments) return;
+  shownOrnaments = count;
   byId("ornament-count").textContent = `${count} ${count === 1 ? "ornament" : "ornaments"}`;
   const container = byId("ornaments");
   const currentIds = horse.ornaments.map((ornament) => ornament.id);

@@ -50,6 +50,8 @@ try:
     saved = json.loads(settings_path.read_text(encoding="utf-8"))
 except FileNotFoundError:
     saved = {}
+if not isinstance(saved, dict) or not all(isinstance(value, str) for value in saved.values()):
+    sys.exit(f"The saved settings in {settings_path} are damaged. Fix or remove that file.")
 settings = {name: os.environ[name] if name in os.environ else saved[name]
             for name in names if name in os.environ or name in saved}
 

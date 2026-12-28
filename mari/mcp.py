@@ -176,16 +176,19 @@ def _normalize_origin(value):
     return ""
 
 
-def _public_origins():
-    return [origin for value in os.environ.get("MARI_PUBLIC_ORIGIN", "").split(",")
-            if (origin := _normalize_origin(value.strip()))]
+def public_origins():
+    values = [value.strip() for value in os.environ.get("MARI_PUBLIC_ORIGIN", "").split(",")]
+    origins = [_normalize_origin(value) for value in values if value]
+    if "" in origins:
+        raise ValueError("MARI_PUBLIC_ORIGIN needs addresses such as https://mari.example.")
+    return origins
 
 
 def _origin_allowed(handler):
     origins = handler.headers.get_all("Origin", [])
     port = handler.server.server_port
     suffix = f":{port}" if port != 80 else ""
-    allowed = {f"http://127.0.0.1{suffix}", f"http://localhost{suffix}", *_public_origins()}
+    allowed = {f"http://127.0.0.1{suffix}", f"http://localhost{suffix}", *public_origins()}
     return not origins or (len(origins) == 1 and bool(origins[0]) and origins[0] in allowed)
 
 
@@ -476,7 +479,7 @@ def _post(handler, api_error):
 
 
 def _llms_text():
-    endpoint = next(iter(_public_origins()), "") + "/mcp"
+    endpoint = next(iter(public_origins()), "") + "/mcp"
     return f"""# Rhyme or Let Me In
 
 {RULES}

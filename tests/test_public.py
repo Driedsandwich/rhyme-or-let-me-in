@@ -79,12 +79,17 @@ class PublicTests(unittest.TestCase):
         self.assertEqual(status, 201)
 
     def test_multiple_public_origins(self):
-        os.environ["MARI_PUBLIC_ORIGIN"] = " https://mari.example/ , https://play.example/ "
+        os.environ["MARI_PUBLIC_ORIGIN"] = " https://Mari.Example:443/ , https://play.example/ "
         self.start()
         for origin in ("https://mari.example", "https://play.example", "https://other.example"):
             with self.subTest(origin=origin):
                 expected = 403 if "other" in origin else 201
                 self.assertEqual(self.request("POST", "/api/visits", {"Origin": origin})[0], expected)
+
+    def test_bad_public_origin_stops_startup(self):
+        os.environ["MARI_PUBLIC_ORIGIN"] = "https://mari.example/play"
+        with self.assertRaisesRegex(ValueError, "MARI_PUBLIC_ORIGIN"):
+            self.start()
 
     def test_post_limit_spans_all_post_routes_and_resets_after_a_minute(self):
         os.environ["MARI_POSTS_PER_MINUTE"] = "2"

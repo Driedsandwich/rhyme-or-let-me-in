@@ -741,8 +741,7 @@ class PlayServer(LimitedServer):
                  roster_path=ROOT / "data" / "houses.json"):
         if keep_words and host != LOCAL_HOST:
             raise ValueError("--keep-words requires --host 127.0.0.1.")
-        self.public_origins = {value.strip().rstrip("/") for value in
-                               os.environ.get("MARI_PUBLIC_ORIGIN", "").split(",")} - {""}
+        self.public_origins = set(mcp.public_origins())
         self.store = VisitStore(database, keep_words=keep_words,
                                 max_workers=env_limit("MARI_MAX_CONNECTIONS", 32, minimum=1))
         self.house_visits = HouseVisits(self.store, roster_path)

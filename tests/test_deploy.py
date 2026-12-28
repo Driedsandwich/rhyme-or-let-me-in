@@ -271,6 +271,16 @@ class InstallTests(unittest.TestCase):
             self.assertIn(f"MARI_MODEL={value}", args)
             self.assertIn("MARI_REASONING=", args)
 
+            for damaged in ("[]", '{"MARI_DAILY_VISITS": null}', '{"MARI_MODEL"'):
+                with self.subTest(damaged=damaged):
+                    settings.write_text(damaged)
+                    (home / "http.args").unlink(missing_ok=True)
+                    result = subprocess.run(["sh", str(releases[1] / "deploy/install.sh")],
+                                            env=base, capture_output=True, timeout=5)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((home / "http.args").exists())
+                    self.assertEqual(settings.read_text(), damaged)
+
     @staticmethod
     def add_fake(path, body):
         path.write_text("#!/bin/sh\n" + textwrap.dedent(body))
