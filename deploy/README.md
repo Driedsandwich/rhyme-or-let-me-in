@@ -20,8 +20,8 @@ policy keeps the app supervised. Leave Sprite sleep enabled for the first test.
 **[Script]** On Linux or macOS, install or update flyctl with Fly's installer.
 Use the PATH setup printed by the installer and check the version. Use v0.5.39
 or later for the file-transfer path in this runbook. The local staging commands
-use a POSIX shell, Git, tar and patch. Run from the repo root after placing these
-deliverables at their matching paths.
+use a POSIX shell, Git and tar. Run from the repo root. The Sprite needs Python
+3.11 or later with SQLite.
 
 ```sh
 curl -L https://fly.io/install.sh | sh
@@ -83,12 +83,9 @@ before rerunning any creation command.
 
 ## 20–35 min · Stage, upload and register
 
-**[Script] [Credit for upload]** Pick a Git commit. Stage only tracked runtime
-files from it and the installer from this runbook. Apply
-[PLAY_CHANGES.md](PLAY_CHANGES.md) to the temporary copy. If the patch no
-longer applies, review it against that commit before uploading. The archive
-contains app code, static files, bundled data and the installer. Run this block
-in your local shell.
+**[Script] [Credit for upload]** Pick a Git commit and stage its tracked runtime
+files and installer. The staged app already includes the public bind and
+peer-header diagnostic. Run this block in your local shell.
 
 ```sh
 RELEASE=$(git rev-parse --verify 'HEAD^{commit}')
@@ -97,13 +94,9 @@ printf 'Release: %s\n' "$RELEASE"
     set -eu
     stage=$(mktemp -d)
     trap 'rm -rf -- "$stage"' 0
-    mkdir -p "$stage/app/deploy"
-    git archive "$RELEASE" play.py mari static data > "$stage/source.tar"
+    mkdir -p "$stage/app"
+    git archive "$RELEASE" play.py mari static data deploy/install.sh > "$stage/source.tar"
     tar -xf "$stage/source.tar" -C "$stage/app"
-    cp deploy/install.sh "$stage/app/deploy/install.sh"
-    sed -n '/^```diff$/,/^```$/ { /^```/d; p; }' deploy/PLAY_CHANGES.md > "$stage/play.patch"
-    test -s "$stage/play.patch"
-    patch -d "$stage/app" -p1 < "$stage/play.patch"
     tar -czf "$stage/release.tgz" -C "$stage/app" .
     fly sprites file push -o "$ORG" -s "$SPRITE" "$stage/release.tgz" "/tmp/rhyme-$RELEASE.tgz"
 )
@@ -114,6 +107,27 @@ Use the same release ID printed above. If the root-owned upload cannot be read
 by the console user, use `sudo chmod 0644 "/tmp/rhyme-$RELEASE.tgz"` inside
 the Sprite after verifying the exact path and the contents of the reviewed
 upload. The staging directory is renamed into place only after extraction.
+
+Export the runtime settings in the Sprite console before running the installer.
+Set `MARI_PUBLIC_ORIGIN` to the public URL's scheme and host with no path or
+trailing slash. Browser POSTs carrying an `Origin` must match that value.
+When a Sprite connector is available, export `MARI_GATEWAY` with its
+`http://sprite.internal/v1/gateway/…` base and `MARI_MODEL` with the model
+name. The app starts with the songbook when either setting is absent. The
+connector supplies the model credential. The installer passes the exported
+settings to the registered command, including on release changes and rollbacks.
+
+| Environment variable | Default | Limit |
+| --- | ---: | --- |
+| `MARI_MAX_CONNECTIONS` | 32 | Open app connections at once |
+| `MARI_POSTS_PER_MINUTE` | 240 | POSTs in a rolling minute across the app |
+| `MARI_DAILY_VISITS` | 3,000 | New visits per UTC day, saved in SQLite |
+| `MARI_DAILY_CALLS` | 300 | Model calls per UTC day, saved in SQLite and including retries |
+
+A finished visit keeps its songs, result, awards and counts. Visitor lines
+are erased when the visit ends. A new visit also expires visits that have been
+idle for more than ten minutes and erases their visitor lines. For local replay
+recording, run `python3 play.py --keep-words` on the default loopback bind.
 
 ```sh
 fly sprites console -o "$ORG" -s "$SPRITE"
@@ -164,13 +178,14 @@ idle test.
 **[Script] [Credit for public traffic and measurement]** Get the exact short
 URL from Fly and make it public. The short URL and the long URL for `http`
 both open. Check that the service has the expected command and endpoint.
-Open the game in a signed-out browser, then close the tab. Alternatively
-check the short URL with curl, without following redirects.
+Open the configured origin in a signed-out browser, then close the tab.
+The curl checks cover liveness and the horse and brain summary.
 
 ```sh
 URL=$(fly sprites url -o "$ORG" "$SPRITE")
 fly sprites services status -o "$ORG" "$SPRITE" http
 fly sprites config update -o "$ORG" "$SPRITE" --url-auth public
+curl -fsS "${URL%/}/healthz"
 curl -fsS "${URL%/}/api/horse"
 ```
 
