@@ -46,7 +46,7 @@ class ReplayExportTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         cls.database = Path(directory.name) / "visits.sqlite3"
-        store = VisitStore(cls.database)
+        store = VisitStore(cls.database, keep_words=True)
         selected = store.create()
         cls.selected_id = selected["id"]
 

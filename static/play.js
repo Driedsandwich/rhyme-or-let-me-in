@@ -150,6 +150,8 @@ function render(current, animate = false) {
     bolt.lastElementChild.textContent = `Bolt ${index + 1} ${closed ? "set" : "open"}`;
   });
   byId("stumbles").hidden = over;
+  byId("erasure-note").hidden = current.horse.keep_words === true;
+  byId("model-note").hidden = !current.horse.brain.configured;
   door.classList.toggle("horse-nearer", current.events.some((event) => event.kind === "stumble"));
   renderOrnaments(current, entering);
 
@@ -160,9 +162,11 @@ function render(current, animate = false) {
   door.classList.remove("entering", "departing");
   setPlate(false);
   if (door.dataset.scene !== "arriving") openPeephole();
-  const {line1, line2, target} = current.verse;
+  const {line1, line2, target, source} = current.verse;
   byId("line-one").textContent = line1;
   highlight(line2, target);
+  byId("verse-source").textContent = source === "model"
+    ? "Mari made this up just now." : "From her old songbook.";
   const rhymeWord = document.createElement("strong");
   rhymeWord.textContent = `“${target}”`;
   byId("rule").replaceChildren(
@@ -280,6 +284,12 @@ async function start(resume = false) {
 async function act(action, data) {
   if (busy || visit?.state !== "awaiting_answer") return;
   setBusy(true);
+  const thinking = action === "answer" && visit.horse.brain.configured;
+  if (thinking) {
+    door.dataset.thinking = "true";
+    byId("verse").setAttribute("aria-busy", "true");
+    announce("Mari is thinking…");
+  }
   const {id, verse: {target}} = visit;
   try {
     const current = await request(`/api/visits/${id}/${action}`, "POST", data);
@@ -308,12 +318,17 @@ async function act(action, data) {
     }
     announce(error.status ? error.message : "Try again or reload to check the visit.", "stumble");
   } finally {
+    if (thinking) {
+      delete door.dataset.thinking;
+      byId("verse").removeAttribute("aria-busy");
+    }
     setBusy(false);
   }
 }
 
 byId("answer-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  if (busy || visit?.state !== "awaiting_answer") return;
   if (!answerInput.value) {
     announce("Type an excuse before you sing back.", "stumble");
     answerInput.focus();

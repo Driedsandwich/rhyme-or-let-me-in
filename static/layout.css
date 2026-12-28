@@ -160,6 +160,8 @@ body[data-empty="true"] .plate::before { opacity: 0; }
   overflow-wrap: anywhere;
 }
 .verse { display: grid; gap: 2px; }
+.verse-source { display: block; margin-block: .35rem .55rem; font-size: .8rem; }
+.privacy-note { font-size: .8rem; text-align: center; margin-block: .65rem; }
 .rule { margin: 10px 0 13px; }
 .answer-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .answer-row input { min-width: 0; width: 100%; padding: 11px 13px; min-height: 48px; }
@@ -200,6 +202,7 @@ body[data-scene="waiting"] .bell-right { animation-delay: -1.2s; }
 body[data-scene="waiting"].horse-nearer .visitor { transform: translateY(2%) scale(1.14); }
 body[data-scene="waiting"][data-reaction="sulk"] .puppet { animation: sulk 670ms ease-out, sway 4.8s 670ms ease-in-out infinite; }
 body[data-scene="waiting"][data-reaction="laugh"] .puppet { animation: laugh 700ms ease-out, sway 4.8s 700ms ease-in-out infinite; }
+body[data-scene="waiting"][data-thinking="true"] .puppet { animation: think 2.6s ease-in-out infinite; }
 [data-reaction="laugh"] .horse-mouth { animation: chatter 680ms ease-out; }
 body[data-scene="inside"] .visitor { top: auto; bottom: 0; width: 56%; aspect-ratio: 2 / 3; transition: none; }
 body[data-scene="inside"] .visitor-space { clip-path: none; }
@@ -227,6 +230,10 @@ body[data-scene="away"] :is(.visitor, .tail-snag) { visibility: hidden; }
   0%, 100% { rotate: 0deg; }
   25% { rotate: -2.4deg; }
   75% { rotate: 2.4deg; }
+}
+@keyframes think {
+  0%, 100% { rotate: 0deg; }
+  35%, 65% { rotate: -5deg; }
 }
 @keyframes jingle {
   0%, 100% { rotate: 0deg; }

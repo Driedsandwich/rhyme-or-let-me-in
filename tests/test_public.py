@@ -1,0 +1,222 @@
+"""Verify the public HTTP boundary and erasure against a real SQLite file."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, redirect_stderr
+from http.client import HTTPConnection
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import tempfile
+from threading import Thread
+import time
+import unittest
+from unittest.mock import patch
+
+from mari import rhyme
+from play import ApiError, PlayServer, ROOT, VisitStore
+
+
+class PublicTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.lexicon = rhyme.load(ROOT / "data" / "cmudict.dict")
+
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        self.enterContext(patch("play.rhyme.load", return_value=self.lexicon))
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.database = Path(directory) / "visits.sqlite3"
+
+    def start(self, host="0.0.0.0"):
+        self.server = self.enterContext(PlayServer(0, self.database, host=host))
+        thread = Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, method, path, headers=None):
+        with closing(HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)) as connection:
+            connection.request(method, path, headers=headers or {})
+            response = connection.getresponse()
+            return response.status, response.headers, json.loads(response.read())
+
+    def test_public_diagnostics_expose_only_names_and_omit_access_logs(self):
+        logs = StringIO()
+        with redirect_stderr(logs):
+            self.start()
+            status, _, health = self.request("GET", "/healthz")
+            self.assertEqual((status, health), (200, {"ok": True}))
+            status, _, data = self.request("GET", "/api/peer-headers?private-path", {
+                "Fly-Client-IP": "192.0.2.1", "X-Forwarded-For": "192.0.2.2",
+                "Other-Header": "192.0.2.3",
+            })
+        self.assertEqual((status, data), (200, {"names": ["Fly-Client-IP", "X-Forwarded-For"]}))
+        self.assertEqual(logs.getvalue(), "")
+
+    def test_origin_is_exact_when_configured(self):
+        os.environ["MARI_PUBLIC_ORIGIN"] = "https://mari.example"
+        self.start()
+        for headers, expected in (
+            ({"Origin": "null"}, 403), ({"Origin": "https://mari.example.evil"}, 403),
+            ({"Origin": "https://mari.example/"}, 403),
+            ({"Origin": "https://mari.example", "Sec-Fetch-Site": "cross-site"}, 201),
+            ({}, 201),
+        ):
+            with self.subTest(headers=headers):
+                status, _, body = self.request("POST", "/api/visits", headers)
+                self.assertEqual(status, expected)
+                self.assertNotIn("this computer", json.dumps(body))
+
+    def test_fetch_site_is_used_without_public_origin(self):
+        self.start()
+        status, _, _ = self.request("POST", "/api/visits", {"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(status, 403)
+        status, _, _ = self.request("POST", "/api/visits", {"Origin": "https://any.example"})
+        self.assertEqual(status, 201)
+
+    def test_post_limit_spans_all_post_routes_and_resets_after_a_minute(self):
+        os.environ["MARI_POSTS_PER_MINUTE"] = "2"
+        self.start()
+        self.assertEqual(self.request("POST", "/api/visits")[0], 201)
+        self.assertEqual(self.request("POST", "/api/no-such-route")[0], 404)
+        status, headers, body = self.request("POST", "/api/visits")
+        self.assertEqual((status, body["error"]["code"]), (429, "post_limit"))
+        self.assertIn(int(headers["Retry-After"]), range(1, 61))
+        self.assertEqual(self.request("GET", "/api/horse")[0], 200)
+        with self.server.posts_lock:
+            self.server.posts = type(self.server.posts)(value - 60 for value in self.server.posts)
+        self.assertEqual(self.request("POST", "/api/visits")[0], 201)
+
+    def test_daily_visit_cap_is_atomic_and_persistent(self):
+        os.environ["MARI_DAILY_VISITS"] = "2"
+        self.start()
+        with ThreadPoolExecutor(8) as pool:
+            replies = list(pool.map(lambda _: self.request("POST", "/api/visits"), range(8)))
+        self.assertEqual(sorted(status for status, _, _ in replies), [201] * 2 + [429] * 6)
+        for status, headers, body in replies:
+            if status == 429:
+                self.assertEqual(body["error"]["code"], "daily_visits")
+                self.assertIn(int(headers["Retry-After"]), range(1, 86401))
+        reopened = VisitStore(self.database)
+        with self.assertRaisesRegex(ApiError, "The door is closed for today"):
+            reopened.create()
+        with reopened.write() as db:
+            db.execute("UPDATE daily_usage SET day = '2000-01-01'")
+        self.assertEqual(reopened.create()["state"], "awaiting_answer")
+
+    def test_connection_cap_rejects_without_waiting_for_headers(self):
+        os.environ["MARI_MAX_CONNECTIONS"] = "1"
+        self.start()
+        with socket.create_connection(("127.0.0.1", self.server.server_port), timeout=2) as first:
+            first.sendall(b"GET /healthz HTTP/1.1\r\n")
+            status, headers, body = self.request("GET", "/healthz")
+            self.assertEqual((status, headers["Retry-After"], body["error"]["code"]),
+                             (503, "1", "server_busy"))
+            first.sendall(b"Host: localhost\r\n\r\n")
+            with first.makefile("rb") as response:
+                self.assertIn(b"200 OK", response.read())
+        self.assertTrue(self.server.connections.acquire(timeout=2))
+        self.server.connections.release()
+        self.assertEqual(self.request("GET", "/healthz")[0], 200)
+
+    def test_headers_and_body_share_one_absolute_read_deadline(self):
+        self.start()
+        with patch("play.REQUEST_TIMEOUT", 0.5):
+            with socket.create_connection(("127.0.0.1", self.server.server_port), timeout=2) as conn:
+                sent = time.monotonic()
+                conn.sendall(b"POST /api/visits HTTP/1.1\r\nHost: localhost\r\n")
+                time.sleep(0.3)
+                conn.sendall(b"Content-Length: 2\r\n\r\n{")
+                received = conn.recv(4096)
+                self.assertIn(b"400 Bad Request", received)
+                self.assertLess(time.monotonic() - sent, 0.7)
+            with socket.create_connection(("127.0.0.1", self.server.server_port), timeout=2) as conn:
+                conn.sendall(b"GET /healthz HTTP/1.1\r\n")
+                self.assertEqual(conn.recv(4096), b"")
+
+    def answer(self, store, first):
+        word = store.bank["hints"][first["verse"]["target"]][0]
+        line = f"The marionette hides a lantern by the {word}."
+        turn = store.read_or_act(first["id"], "answer", json.dumps({"line": line}).encode())
+        self.assertEqual(turn["feedback"]["text"], line)
+        return line
+
+    def test_ending_response_keeps_words_but_database_and_later_get_are_redacted(self):
+        store = VisitStore(self.database)
+        first = store.create()
+        private = self.answer(store, first)
+        store.read_or_act(first["id"], "answer", b'{"line":"My wallpaper sailed to the stairs."}')
+        end = store.read_or_act(first["id"], "let-in")
+        self.assertEqual(end["answers"], (private,))
+        self.assertEqual(end["outcome"], "came_in")
+        later = store.read_or_act(first["id"])
+        self.assertEqual(later["answers"], (None,))
+        self.assertIsNone(later["feedback"])
+        events = {event["kind"]: event for event in later["events"]}
+        self.assertIsNone(events["answer"]["text"])
+        self.assertIsNone(events["stumble"]["text"])
+        self.assertEqual(events["came_in"]["text"], end["ornament"])
+        self.assertTrue(events["verse"]["text"])
+        self.assertNotIn(b"marionette hides a lantern", self.database.read_bytes())
+        self.assertNotIn(b"wallpaper sailed", self.database.read_bytes())
+
+    def test_new_visit_takes_expired_visit_out_and_erases_lines(self):
+        store = VisitStore(self.database)
+        first = store.create()
+        text = self.answer(store, first)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            record = json.loads(db.execute("SELECT record FROM visits WHERE id = ?", (first["id"],)).fetchone()[0])
+            record["match"]["last_at"] -= 601
+            db.execute("UPDATE visits SET record = ? WHERE id = ?", (json.dumps(record), first["id"]))
+        store.create()
+        with store.read() as db:
+            outcome, record = db.execute("SELECT outcome, record FROM visits WHERE id = ?",
+                                         (first["id"],)).fetchone()
+        self.assertEqual(outcome, "expired")
+        saved = json.loads(record)
+        self.assertEqual(saved["match"]["answers"], [None])
+        self.assertEqual(saved["events"][-1]["kind"], "expired")
+        self.assertNotIn(text, record)
+
+    def test_keep_words_is_local_and_default_reopen_erases_retained_records(self):
+        with self.assertRaisesRegex(ValueError, "--keep-words requires"):
+            PlayServer(0, self.database, host="0.0.0.0", keep_words=True)
+        store = VisitStore(self.database, keep_words=True)
+        first = store.create()
+        line = self.answer(store, first)
+        store.read_or_act(first["id"], "let-in")
+        self.assertEqual(store.read_or_act(first["id"])["answers"], (line,))
+        default = VisitStore(self.database)
+        self.assertEqual(default.read_or_act(first["id"])["answers"], (None,))
+
+    def test_preexisting_database_preserves_award_and_scrubs_saved_feedback(self):
+        old = Path(self.database).with_name("old.sqlite3")
+        store = VisitStore(old, keep_words=True)
+        first = store.create()
+        line = self.answer(store, first)
+        finish = store.read_or_act(first["id"], "let-in")
+        with store.read() as db:
+            record = json.loads(db.execute("SELECT record FROM visits").fetchone()[0])
+        record["feedback"] = {"text": line, "ending": line.split()[-1]}
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("CREATE TABLE visits (id TEXT PRIMARY KEY, record TEXT, outcome TEXT, ornament TEXT)")
+            db.execute("INSERT INTO visits VALUES (?, ?, ?, ?)",
+                       (first["id"], json.dumps(record), finish["outcome"], finish["ornament"]))
+        reopened = VisitStore(self.database)
+        self.assertEqual(reopened.read_horse()["ornaments"], [finish["award"]])
+        with reopened.read() as db:
+            saved, awarded_at = db.execute("SELECT record, ornament_at FROM visits").fetchone()
+        self.assertEqual(awarded_at, finish["last_at"])
+        self.assertNotIn(line, saved)
+        self.assertNotIn("feedback", json.loads(saved))
+
+    def test_ornaments_show_48_most_recent_awards_in_pin_order(self):
+        store = VisitStore(self.database)
+        visits = [store.create() for _ in range(52)]
+        awards = [store.read_or_act(visit["id"], "let-in")["award"] for visit in reversed(visits)]
+        horse = store.read_horse()
+        self.assertEqual((horse["ornament_count"], horse["losses"]), (52, 52))
+        self.assertEqual(horse["ornaments"], awards[-48:])

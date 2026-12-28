@@ -25,15 +25,26 @@ for relative in play.py mari/__init__.py static/index.html data/bank.json data/c
     [ -r "$release/$relative" ] || fail "The staged release is incomplete."
 done
 
-python3 -B -c 'import sqlite3, sys; sys.exit(sys.version_info < (3, 9))' ||
-    fail "Python 3.9 or later with SQLite is required."
-help=$(python3 -B "$release/play.py" --help) ||
+python3 -B -c 'import sqlite3, sys; sys.exit(sys.version_info < (3, 11))' ||
+    fail "Python 3.11 or later with SQLite is required."
+python3 -B "$release/play.py" --help ||
     fail "The staged app cannot start."
-printf '%s\n' "$help" | grep -q -- '--host' ||
-    fail "Apply PLAY_CHANGES.md to the staged copy before installing."
 mkdir -p -- "$state" || fail "Cannot prepare the SQLite directory."
+
+set -- python3 -B "$release/play.py" --host 0.0.0.0 --port 8080 --db "$state/visits.sqlite3"
+with_env=false
+for name in MARI_PUBLIC_ORIGIN MARI_GATEWAY MARI_MODEL MARI_DAILY_CALLS MARI_MAX_CONNECTIONS \
+            MARI_POSTS_PER_MINUTE MARI_DAILY_VISITS; do
+    if value=$(printenv "$name"); then
+        set -- "$name=$value" "$@"
+        with_env=true
+    fi
+done
+if "$with_env"; then
+    set -- env "$@"
+fi
 
 # Registration replaces the same named service. All releases share the same DB.
 sprite-env service register http --port 8080 --protocol http --restart always -- \
-    python3 -B "$release/play.py" --host 0.0.0.0 --port 8080 --db "$state/visits.sqlite3" ||
+    "$@" ||
     fail "Service registration failed. Check the Sprite service status."

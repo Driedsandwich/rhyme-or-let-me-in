@@ -1,39 +1,69 @@
-"""Serve the local Rhyme or Let Me In prototype."""
+"""Serve Rhyme or Let Me In."""
 
 import argparse
+from collections import deque
 from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BufferedReader, RawIOBase
 import json
+import math
 import mimetypes
+import os
 from pathlib import Path
 import re
 import sqlite3
+from threading import BoundedSemaphore, Lock
 import time
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from mari import match, rhyme
+from mari import brain, match, rhyme
 
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 BODY_LIMIT = 4096
+REQUEST_TIMEOUT = 10
+LOCAL_HOST = "127.0.0.1"
+PEER_HEADERS = ("CF-Connecting-IP", "Client-IP", "Fly-Client-IP", "Forwarded",
+                "True-Client-IP", "X-Client-IP", "X-Forwarded-For", "X-Real-IP")
 VISIT_ROUTE = re.compile(r"/api/visits/([^/]+)(?:/(answer|let-in|hint))?")
-BLOCKED = frozenset({"asshole", "bitch", "cunt", "dick", "fuck", "fucking", "shit"})
+SUBMISSIONS = {"answer", "stumble", "stopped"}
 
 
 class ApiError(Exception):
-    def __init__(self, status, code, message):
+    def __init__(self, status, code, message, retry_after=None):
         super().__init__(message)
         self.status = status
         self.code = code
+        self.retry_after = retry_after
+
+
+def env_limit(name, default, minimum=0):
+    value = int(os.environ.get(name, default))
+    if value < minimum:
+        raise ValueError(f"{name} must be at least {minimum}.")
+    return value
+
+
+def utc_day():
+    return datetime.now(UTC).date().isoformat()
+
+
+def stale_turn():
+    return ApiError(409, "stale_turn", "Mari has moved on. Read the visit again, then sing back.")
 
 
 class VisitStore:
-    def __init__(self, database):
+    def __init__(self, database, *, keep_words=False, max_workers=32):
         self.database = database
+        self.keep_words = keep_words
+        self.daily_visits = env_limit("MARI_DAILY_VISITS", 3000)
+        self.daily_calls = env_limit("MARI_DAILY_CALLS", 300)
+        self.brain = brain.Brain(max_workers)
         self.lexicon = rhyme.load(ROOT / "data" / "cmudict.dict")
         self.bank = json.loads((ROOT / "data" / "bank.json").read_text(encoding="utf-8"))
         self.verses = tuple(match.Verse(*lines, "bank") for lines in self.bank["verses"])
@@ -44,62 +74,222 @@ class VisitStore:
                     id TEXT PRIMARY KEY,
                     record TEXT NOT NULL,
                     outcome TEXT,
-                    ornament TEXT
+                    ornament TEXT,
+                    ornament_at REAL
                 )
             """)
+            if "ornament_at" not in {column[1] for column in db.execute("PRAGMA table_info(visits)")}:
+                db.execute("ALTER TABLE visits ADD COLUMN ornament_at REAL")
+                rows = db.execute("SELECT id, record FROM visits WHERE ornament IS NOT NULL")
+                db.executemany("UPDATE visits SET ornament_at = ? WHERE id = ?", [
+                    (json.loads(record)["match"]["last_at"], visit_id) for visit_id, record in rows
+                ])
+            db.execute("CREATE INDEX IF NOT EXISTS visits_outcome ON visits(outcome)")
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS visits_ornament_at ON visits(ornament_at)
+                WHERE ornament IS NOT NULL
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS daily_usage (
+                    day TEXT PRIMARY KEY,
+                    visits INTEGER NOT NULL DEFAULT 0,
+                    calls INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS brain_stats (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    lines_written INTEGER NOT NULL DEFAULT 0,
+                    last_ok_at TEXT
+                )
+            """)
+            db.execute("INSERT OR IGNORE INTO brain_stats (id) VALUES (1)")
+            if not self.keep_words:
+                self.erase_ended_words(db)
 
     @contextmanager
-    def write(self):
-        with closing(sqlite3.connect(self.database)) as db, db:
+    def write(self, timeout=5):
+        with closing(sqlite3.connect(self.database, timeout=timeout)) as db, db:
+            db.execute("PRAGMA secure_delete = ON")
             db.execute("BEGIN IMMEDIATE")
             yield db
 
-    def verse(self, index):
-        return self.verses[index % len(self.verses)]
+    @contextmanager
+    def read(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("BEGIN")
+            yield db
+
+    @staticmethod
+    def take_daily_slot(db, day, column, limit):
+        if limit == 0:
+            return False
+        # The column is selected by the two application callers, never by the request.
+        result = db.execute(f"""
+            INSERT INTO daily_usage (day, {column}) VALUES (?, 1)
+            ON CONFLICT (day) DO UPDATE SET {column} = {column} + 1
+            WHERE {column} < ?
+        """, (day, limit))
+        return result.rowcount == 1
+
+    def reserve_call(self, deadline):
+        # This transaction finishes before any HTTP I/O. A busy budget falls back to the bank.
+        try:
+            timeout = max(0, deadline - time.monotonic())
+            with self.write(timeout=timeout) as db:
+                if time.monotonic() >= deadline:
+                    return False
+                return self.take_daily_slot(db, utc_day(), "calls", self.daily_calls)
+        except sqlite3.Error:
+            return False
+
+    def recent_ornaments(self, db, limit):
+        rows = db.execute("""
+            SELECT ornament FROM visits WHERE ornament IS NOT NULL
+            ORDER BY ornament_at DESC, rowid DESC LIMIT ?
+        """, (limit,)).fetchall()
+        return [self.ornaments[ornament] for ornament, in reversed(rows)]
 
     def horse(self, db):
         counts = dict(db.execute("SELECT outcome, COUNT(*) FROM visits GROUP BY outcome"))
-        ornaments = db.execute(
-            "SELECT ornament FROM visits WHERE ornament IS NOT NULL ORDER BY rowid"
-        )
-        return {
+        written, last_ok = db.execute(
+            "SELECT lines_written, last_ok_at FROM brain_stats WHERE id = 1"
+        ).fetchone()
+        calls = db.execute("SELECT calls FROM daily_usage WHERE day = ?", (utc_day(),)).fetchone()
+        ornament_count = db.execute("SELECT COUNT(*) FROM visits WHERE ornament IS NOT NULL").fetchone()[0]
+        horse = {
             "wins": counts.get("turned_away", 0),
             "losses": counts.get("came_in", 0),
-            "ornaments": [self.ornaments[ornament] for ornament, in ornaments],
+            "ornaments": self.recent_ornaments(db, 48),
+            "ornament_count": ornament_count,
+            "brain": {
+                "configured": self.brain.configured,
+                "model": self.brain.model,
+                "lines_written": written,
+                "last_ok_at": last_ok,
+                "calls_today": calls[0] if calls else 0,
+            },
         }
+        if self.keep_words:
+            horse["keep_words"] = True
+        return horse
 
     def read_horse(self):
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("BEGIN")
+        with self.read() as db:
             return self.horse(db)
 
     def create(self):
         with self.write() as db:
-            start = db.execute("SELECT COUNT(*) FROM visits").fetchone()[0]
-            current, events = match.new(uuid4().hex, "The house", self.verse(start),
-                                        self.lexicon, time.time())
-            record = {"start": start, "events": [], "hints": [], "farewell": None}
-            self.record_events(record, events)
-            db.execute("INSERT INTO visits (id, record) VALUES (?, ?)", (current.id, "{}"))
-            self.save(db, current, record)
-            return self.view(db, current, record, events)
+            now = datetime.now(UTC)
+            self.expire_abandoned(db, now.timestamp())
+            if self.take_daily_slot(db, now.date().isoformat(), "visits", self.daily_visits):
+                start = db.execute("SELECT COUNT(*) FROM visits").fetchone()[0]
+                verse = self.verses[start % len(self.verses)]
+                current, events = match.new(uuid4().hex, "The house", verse, self.lexicon,
+                                            now.timestamp())
+                record = {"start": start, "events": [], "hints": [], "farewell": None}
+                self.record_events(record, events)
+                db.execute("INSERT INTO visits (id, record) VALUES (?, ?)", (current.id, "{}"))
+                self.save(db, current, record)
+                return self.view(db, current, record, events)
+        retry_after = math.ceil((datetime.combine(now.date() + timedelta(days=1),
+                                                  datetime.min.time(), UTC) - now).total_seconds())
+        raise ApiError(429, "daily_visits", "The door is closed for today.", retry_after)
+
+    @staticmethod
+    def unpack(record):
+        current = match.Match(**record["match"])
+        return replace(current, verse=match.Verse(**current.verse), answers=tuple(current.answers))
+
+    def load(self, db, visit_id):
+        row = db.execute("SELECT record FROM visits WHERE id = ?", (visit_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "visit_not_found", "Start a new visit from the door.")
+        record = json.loads(row[0])
+        return self.unpack(record), record
+
+    def expire_abandoned(self, db, now):
+        rows = db.execute("SELECT record FROM visits WHERE outcome IS NULL").fetchall()
+        for (encoded,) in rows:
+            record = json.loads(encoded)
+            if now - record["match"]["last_at"] > 600:
+                current, events = match.expire(self.unpack(record), now)
+                self.record_events(record, events)
+                self.save(db, current, record)
+
+    @staticmethod
+    def without_words(record):
+        clean = {**record, "match": {**record["match"], "answers": [None] * len(record["match"]["answers"])}}
+        clean.pop("feedback", None)
+        clean["events"] = [
+            {key: None if key == "text" else value for key, value in event.items() if key != "ending"}
+            if event["kind"] in SUBMISSIONS else event for event in record["events"]
+        ]
+        return clean
+
+    def erase_ended_words(self, db):
+        rows = db.execute("SELECT id, record FROM visits WHERE outcome IS NOT NULL").fetchall()
+        for visit_id, encoded in rows:
+            record = json.loads(encoded)
+            clean = self.without_words(record)
+            if clean != record:
+                db.execute("UPDATE visits SET record = ? WHERE id = ?", (json.dumps(clean), visit_id))
+
+    def next_bank_verse(self, current, record):
+        previous = [event["text"].split("\n") for event in record["events"] if event["kind"] == "verse"]
+        targets = {rhyme.last_word(lines[-1]) for lines in previous}
+        lines = {brain.line_key(line) for verse in previous for line in verse}
+        start = record["start"] + current.round
+        for index in range(start, start + len(self.verses)):
+            verse = self.verses[index % len(self.verses)]
+            if verse.target not in targets and lines.isdisjoint(map(brain.line_key, (verse.line1, verse.line2))):
+                return verse, lines
+        raise RuntimeError("The songbook has no fresh couplet.")
+
+    def prepare_answer(self, visit_id, body):
+        with self.read() as db:
+            current, record = self.load(db, visit_id)
+            now = time.time()
+            if current.state != "awaiting_answer" or match.expire(current, now)[1]:
+                return None
+            snapshot = current.state, len(record["events"])
+            answered, events = self.judge_answer(current, record, body, now)
+            if answered.state != "awaiting_verse":
+                return None
+            fallback, previous_lines = self.next_bank_verse(current, record)
+            ornaments = [ornament["name"] for ornament in self.recent_ornaments(db, 4)]
+        verse = self.brain.write_verse(
+            fallback.target, answered.round + 1, answered.answers[-1], ornaments,
+            previous_lines, self.lexicon, self.reserve_call,
+        )
+        return snapshot, answered, events, verse or fallback
 
     def read_or_act(self, visit_id, action=None, body=b""):
+        prepared = None
+        if action == "answer" and self.brain.configured:
+            prepared = self.prepare_answer(visit_id, body)
         with self.write() as db:
-            row = db.execute("SELECT record FROM visits WHERE id = ?", (visit_id,)).fetchone()
-            if row is None:
-                raise ApiError(404, "visit_not_found", "Start a new visit from the door.")
-            record = json.loads(row[0])
-            current = match.Match(**record["match"])
-            current = replace(current, verse=match.Verse(**current.verse),
-                              answers=tuple(current.answers))
+            current, record = self.load(db, visit_id)
             now = time.time()
             events = ()
-            if current.state != "over":
-                current, events = match.expire(current, now)
-            conflict = action is not None and current.state != "awaiting_answer"
-            if action is not None and not conflict:
-                current, events = self.act(db, current, record, action, body, now)
+            if prepared is not None:
+                snapshot, answered, events, verse = prepared
+                if snapshot != (current.state, len(record["events"])):
+                    raise stale_turn()
+                current, followup = match.next_verse(answered, verse, self.lexicon, now)
+                events += followup
+                if verse.source == "model":
+                    db.execute("""
+                        UPDATE brain_stats SET lines_written = lines_written + 1, last_ok_at = ?
+                        WHERE id = 1
+                    """, (datetime.now(UTC).isoformat(),))
+                conflict = False
+            else:
+                if current.state != "over":
+                    current, events = match.expire(current, now)
+                conflict = action is not None and current.state != "awaiting_answer"
+                if action is not None and not conflict:
+                    current, events = self.act(db, current, record, action, body, now)
             if (action is not None and not conflict) or events:
                 self.record_events(record, events)
                 self.save(db, current, record)
@@ -108,19 +298,20 @@ class VisitStore:
             raise ApiError(409, "wrong_state", "This visit has ended. Start another visit.")
         return view
 
+    def judge_answer(self, current, record, body, now):
+        data = json_body(body, {"line"}, optional={"after"})
+        line, after = data["line"], data.get("after")
+        if after is not None and type(after) is not int:
+            raise ApiError(400, "invalid_after", "Send after as the number of the last event you saw.")
+        if after is not None and after != len(record["events"]):
+            raise stale_turn()
+        if not isinstance(line, str) or "\n" in line or "\r" in line:
+            raise ApiError(400, "invalid_line", "Send your excuse as one line of text.")
+        return match.answer(current, line, self.lexicon, brain.BLOCKED, now)
+
     def act(self, db, current, record, action, body, now):
         if action == "answer":
-            data = json_body(body, {"line"}, optional={"after"})
-            line, after = data["line"], data.get("after")
-            if after is not None and type(after) is not int:
-                raise ApiError(400, "invalid_after",
-                               "Send after as the number of the last event you saw.")
-            if after is not None and after != len(record["events"]):
-                raise ApiError(409, "stale_turn",
-                               "Mari has moved on. Read the visit again, then sing back.")
-            if not isinstance(line, str) or "\n" in line or "\r" in line:
-                raise ApiError(400, "invalid_line", "Send your excuse as one line of text.")
-            current, events = match.answer(current, line, self.lexicon, BLOCKED, now)
+            current, events = self.judge_answer(current, record, body, now)
         else:
             json_body(body, set(), allow_empty=True)
             if action == "hint":
@@ -132,7 +323,7 @@ class VisitStore:
             current, events = match.let_in(current, now)
 
         if current.state == "awaiting_verse":
-            verse = self.verse(record["start"] + current.round)
+            verse, _ = self.next_bank_verse(current, record)
             current, followup = match.next_verse(current, verse, self.lexicon, now)
             events += followup
         if current.state == "awaiting_ornament":
@@ -156,18 +347,19 @@ class VisitStore:
         for event in events:
             record["events"].append({"number": len(record["events"]) + 1, **asdict(event)})
 
-    @staticmethod
-    def save(db, current, record):
-        record["match"] = asdict(current)
+    def save(self, db, current, record):
+        saved = {**record, "match": asdict(current)}
+        if current.state == "over" and not self.keep_words:
+            saved = self.without_words(saved)
         db.execute(
-            "UPDATE visits SET record = ?, outcome = ?, ornament = ? WHERE id = ?",
-            (json.dumps(record), current.outcome, current.ornament, current.id),
+            "UPDATE visits SET record = ?, outcome = ?, ornament = ?, ornament_at = ? WHERE id = ?",
+            (json.dumps(saved), current.outcome, current.ornament,
+             current.last_at if current.ornament else None, current.id),
         )
 
     def view(self, db, current, record, events):
         verse = {**asdict(current.verse), "target": current.verse.target}
-        feedback = next((asdict(event) for event in events
-                         if event.kind in {"answer", "stumble", "stopped"}), None)
+        feedback = next((asdict(event) for event in events if event.kind in SUBMISSIONS), None)
         if feedback and feedback["kind"] == "stopped":
             feedback["reason"] = current.reason
         if feedback:
@@ -203,16 +395,99 @@ def json_body(body, keys, *, optional=frozenset(), allow_empty=False):
     return value
 
 
+class DeadlineReader(RawIOBase):
+    def __init__(self, sock, deadline):
+        super().__init__()
+        self.sock = sock
+        self.deadline = deadline
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Request deadline passed")
+        self.sock.settimeout(remaining)
+        return self.sock.recv_into(buffer)
+
+
 class PlayServer(ThreadingHTTPServer):
-    def __init__(self, port, database):
-        self.store = VisitStore(database)
-        super().__init__(("127.0.0.1", port), PlayHandler)
+    request_queue_size = 64
+
+    def __init__(self, port, database, host=LOCAL_HOST, *, keep_words=False):
+        if keep_words and host != LOCAL_HOST:
+            raise ValueError("--keep-words requires --host 127.0.0.1.")
+        self.public = host != LOCAL_HOST
+        self.public_origin = os.environ.get("MARI_PUBLIC_ORIGIN") or None
+        self.post_limit = env_limit("MARI_POSTS_PER_MINUTE", 240)
+        self.posts = deque()
+        self.posts_lock = Lock()
+        max_connections = env_limit("MARI_MAX_CONNECTIONS", 32, minimum=1)
+        self.connections = BoundedSemaphore(max_connections)
+        self.store = VisitStore(database, keep_words=keep_words, max_workers=max_connections)
+        super().__init__((host, port), PlayHandler)
+
+    def process_request(self, request, client_address):
+        if not self.connections.acquire(blocking=False):
+            payload = b'{"error":{"code":"server_busy","message":"Try again in a moment."}}'
+            response = (
+                "HTTP/1.0 503 Service Unavailable\r\n"
+                "Retry-After: 1\r\nConnection: close\r\nCache-Control: no-store\r\n"
+                "Content-Type: application/json; charset=utf-8\r\n"
+                f"Content-Length: {len(payload)}\r\n\r\n"
+            ).encode("ascii") + payload
+            try:
+                request.settimeout(0.25)
+                request.sendall(response)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.connections.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.connections.release()
+
+    def handle_error(self, request, client_address):
+        if not self.public:
+            super().handle_error(request, client_address)
+
+    def admit_post(self):
+        with self.posts_lock:
+            now = time.monotonic()
+            while self.posts and self.posts[0] <= now - 60:
+                self.posts.popleft()
+            if len(self.posts) >= self.post_limit:
+                retry_after = math.ceil(60 - (now - self.posts[0])) if self.posts else 60
+                raise ApiError(429, "post_limit", "Try again in a moment.", retry_after)
+            self.posts.append(now)
 
 
 class PlayHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        if not self.server.public:
+            super().log_message(format, *args)
+
     def setup(self):
-        self.request.settimeout(10)
+        deadline = time.monotonic() + REQUEST_TIMEOUT
         super().setup()
+        self.rfile.close()
+        self.rfile = BufferedReader(DeadlineReader(self.request, deadline))
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except ConnectionError:
+            self.close_connection = True
 
     def do_GET(self):
         self.dispatch()
@@ -229,17 +504,23 @@ class PlayHandler(BaseHTTPRequestHandler):
 
     def dispatch(self):
         try:
+            if self.command == "POST":
+                self.server.admit_post()
+                origins = self.headers.get_all("Origin", [])
+                if self.server.public_origin and origins and origins != [self.server.public_origin]:
+                    raise ApiError(403, "local_only", "Open the app to play.")
             path = unquote(urlsplit(self.path).path, errors="strict")
-            if path.startswith("/api/"):
-                if self.headers.get("Sec-Fetch-Site") == "cross-site":
-                    raise ApiError(403, "local_only", "Open the app on this computer to play.")
+            if path.startswith("/api/") or path == "/healthz":
+                if (not self.server.public_origin and path.startswith("/api/")
+                        and self.headers.get("Sec-Fetch-Site") == "cross-site"):
+                    raise ApiError(403, "local_only", "Open the app to play.")
                 status, payload = self.api(path)
                 self.respond_json(status, payload)
             else:
                 self.static_file(path)
         except ApiError as error:
             self.respond_json(error.status, {"error": {"code": error.code,
-                                                       "message": str(error)}})
+                                                       "message": str(error)}}, error.retry_after)
         except (UnicodeError, ValueError):
             self.send_error(400)
         except sqlite3.Error:
@@ -270,6 +551,12 @@ class PlayHandler(BaseHTTPRequestHandler):
         if path == "/api/visits" and method == "POST":
             json_body(self.read_body(), set(), allow_empty=True)
             return 201, store.create()
+        if path == "/healthz" and method == "GET":
+            return 200, {"ok": True}
+        if path == "/api/peer-headers" and self.server.public:
+            if method == "GET":
+                return 200, {"names": [name for name in PEER_HEADERS if name in self.headers]}
+            raise ApiError(405, "wrong_method", "Use GET to read the header names.")
         if path == "/api/horse" and method == "GET":
             return 200, store.read_horse()
         if route:
@@ -278,7 +565,7 @@ class PlayHandler(BaseHTTPRequestHandler):
                 return 200, store.read_or_act(visit_id)
             if action is not None and method == "POST":
                 return 200, store.read_or_act(visit_id, action, self.read_body())
-        if route or path in {"/api/visits", "/api/horse"}:
+        if route or path in {"/api/visits", "/api/horse", "/healthz"}:
             raise ApiError(405, "wrong_method", "Use GET to read or POST on the action route.")
         raise ApiError(404, "not_found", "Open the door or use a supported API route.")
 
@@ -294,11 +581,12 @@ class PlayHandler(BaseHTTPRequestHandler):
         content_type = mimetypes.guess_type(file)[0] or "application/octet-stream"
         self.respond(200, content_type, file.read_bytes())
 
-    def respond_json(self, status, payload):
+    def respond_json(self, status, payload, retry_after=None):
         self.respond(status, "application/json; charset=utf-8",
-                     json.dumps(payload, ensure_ascii=True).encode("utf-8"))
+                     json.dumps(payload, ensure_ascii=True).encode("utf-8"), retry_after)
 
-    def respond(self, status, content_type, payload):
+    def respond(self, status, content_type, payload, retry_after=None):
+        self.request.settimeout(REQUEST_TIMEOUT)
         status = HTTPStatus(status)
         self.log_request(status)
         self.send_response_only(status)
@@ -308,18 +596,29 @@ class PlayHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+        if retry_after is not None:
+            self.send_header("Retry-After", str(retry_after))
         self.end_headers()
-        if self.command != "HEAD":
+        if getattr(self, "command", None) != "HEAD":
             self.wfile.write(payload)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default=LOCAL_HOST)
     parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--db", type=Path, default=ROOT / "visits.sqlite3")
+    parser.add_argument("--keep-words", action="store_true",
+                        help="Keep visitor lines for local replays (127.0.0.1 only).")
     args = parser.parse_args()
-    with PlayServer(args.port, args.db) as server:
-        print(f"Rhyme or Let Me In: http://127.0.0.1:{server.server_port}", flush=True)
+    if args.keep_words and args.host != LOCAL_HOST:
+        parser.error("--keep-words requires --host 127.0.0.1.")
+    try:
+        server = PlayServer(args.port, args.db, args.host, keep_words=args.keep_words)
+    except ValueError as error:
+        parser.error(str(error))
+    with server:
+        print(f"Rhyme or Let Me In: http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
