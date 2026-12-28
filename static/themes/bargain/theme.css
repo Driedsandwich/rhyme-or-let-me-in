@@ -188,21 +188,14 @@ body[data-scene="waiting"] .horse-bell { animation-name: bauble-swing; }
 .progress h2 { grid-row: 2; padding: 5px 10px; font-size: .91rem; line-height: 1.2; font-weight: 750; }
 .stumbles { color: var(--soft-ink); font-size: .75rem; }
 .bolts { gap: 5px; }
-.bolt {
-  min-height: 54px;
-  background: var(--iron);
-  border: 1px solid #5d7285;
-  border-radius: 6px;
-  box-shadow: var(--bevel);
-}
+.bolt { min-height: 54px; }
 .bolt-art {
   width: 84%;
   height: 48px;
   background: var(--art-bolt) center / contain no-repeat;
-  filter: brightness(.95) drop-shadow(0 2px 2px #02050a);
+  filter: brightness(.95);
 }
-.bolt.is-set { border-color: var(--lime); box-shadow: var(--bevel), inset 5px 0 0 var(--lime); }
-.bolt.is-set .bolt-art { filter: brightness(1.47) drop-shadow(0 2px 2px #02050a); }
+.bolt.is-set .bolt-art { filter: brightness(1.47); }
 
 .treats { width: min(100%, 173px); margin-block-end: 15px; }
 .treats::before {
@@ -417,4 +410,12 @@ body[data-playing] .replay-controls .button[aria-disabled="true"] { box-shadow: 
 @media (prefers-reduced-motion: reduce) {
   .horse-art { clip-path: none; }
   .horse-mouth, .horse-bell, .horse-brows { display: none; }
+}
+
+body[data-scene="inside"] .privacy-note {
+  width: fit-content;
+  margin-inline: auto;
+  padding: 6px 12px;
+  background: #071019e6;
+  border-radius: 6px;
 }

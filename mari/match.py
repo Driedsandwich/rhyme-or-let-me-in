@@ -141,14 +141,16 @@ def _check_answer(match: Match, line: str, lexicon: Lexicon, blocked: Set[str]) 
     return "no_rhyme" if verdict == "none" else verdict
 
 
-def answer(match: Match, line: str, lexicon: Lexicon, blocked: Set[str], now: _Seconds) -> _Result:
+def answer(match: Match, line: str, lexicon: Lexicon, blocked: Set[str], now: _Seconds,
+           *, free_retry=True) -> _Result:
     _require_state(match, "awaiting_answer")
     line = line.strip()
     reason = _check_answer(match, line, lexicon, blocked)
     if reason == "not_polite":
         updated = replace(match, state="over", outcome="stopped", reason=reason, last_at=now)
         return updated, (Event("stopped", match.round),)
-    if reason in ("unknown_word", "too_long"):
+    retry = reason in ("unknown_word", "too_long")
+    if retry and free_retry:
         return replace(match, last_at=now), (Event("stumble", match.round, reason=reason),)
     if reason in RHYMES:
         answers = (*match.answers, line)
@@ -158,7 +160,7 @@ def answer(match: Match, line: str, lexicon: Lexicon, blocked: Set[str], now: _S
             return updated, (event, Event("turned_away", match.round))
         return replace(match, state="awaiting_verse", answers=answers, last_at=now), (event,)
 
-    event = Event("stumble", match.round, line, reason)
+    event = Event("stumble", match.round, None if retry else line, "retry_limit" if retry else reason)
     if match.stumbled:
         updated = replace(match, state="awaiting_ornament", reason="out_of_excuses", last_at=now)
         return updated, (event,)

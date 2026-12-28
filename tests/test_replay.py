@@ -134,6 +134,17 @@ class ReplayExportTests(unittest.TestCase):
         self.assertIn('src="replay_data.js"', html)
         self.assertIn('src="replay.js"', html)
 
+    def test_live_game_link_uses_the_replay_origin_except_for_local_files(self):
+        html = (ROOT / "static" / "replay.html").read_text(encoding="utf-8")
+        script = (ROOT / "static" / "replay.js").read_text(encoding="utf-8")
+        self.assertIn('id="live-link" href="/" data-live-url=', html)
+        self.assertIn('if (window.location.protocol === "file:") liveLink.href = liveLink.dataset.liveUrl;',
+                      script)
+
+    def test_replay_handles_an_erased_song(self):
+        script = (ROOT / "static" / "replay.js").read_text(encoding="utf-8")
+        self.assertIn('event.text?.split("\\n") ?? ["Song erased."]', script)
+
 
 if __name__ == "__main__":
     unittest.main()

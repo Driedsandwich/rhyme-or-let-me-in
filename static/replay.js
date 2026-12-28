@@ -8,7 +8,7 @@
   const bolts = [...document.querySelectorAll(".bolt")];
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const liveLink = byId("live-link");
-  liveLink.href = liveLink.dataset.liveUrl;
+  if (window.location.protocol === "file:") liveLink.href = liveLink.dataset.liveUrl;
 
   const visits = Array.isArray(window.VISITS) ? window.VISITS : [];
   if (!visits.length) return;
@@ -46,7 +46,7 @@
       const {kind} = event;
       const freeRetry = event.reason === "too_long" || event.reason === "unknown_word";
       if (kind === "verse") {
-        const [line1, line2] = event.text.split("\n");
+        const [line1, line2 = ""] = event.text?.split("\n") ?? ["Song erased."];
         const finalVerse = event.round === recording.round && line1 === recording.verse?.line1 &&
           line2 === recording.verse?.line2 ? recording.verse : null;
         const target = lastWord(line2);

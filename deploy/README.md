@@ -110,27 +110,32 @@ upload. The staging directory is renamed into place only after extraction.
 
 Export the runtime settings in the Sprite console before running the installer.
 Set `MARI_PUBLIC_ORIGIN` to the public URL's scheme and host with no path or
-trailing slash. Browser POSTs carrying an `Origin` must match that value.
+trailing slash. If you publish at two addresses, set it to a comma-separated
+list such as `MARI_PUBLIC_ORIGIN=https://mari.example,https://play.example`.
+Browser POSTs carrying an `Origin` must match one of those addresses.
 When a Sprite connector is available, export `MARI_GATEWAY` with its
 `http://sprite.internal/v1/gateway/…` base and `MARI_MODEL` with the model
 name. Set `MARI_REASONING` to `none` for a model that otherwise thinks past the
 nine-second limit. The app starts with the songbook when either setting is absent. The
-connector supplies the model credential. The installer passes the exported
-settings to the registered command, including on release changes and rollbacks.
+connector supplies the model credential. The installer saves the non-secret
+settings as JSON in `$HOME/rhyme/state/mari.env` with mode 600 and passes them to
+the registered command. Later installs reuse that file. Exported settings take
+precedence over the saved values.
 
 | Environment variable | Default | Limit |
 | --- | ---: | --- |
 | `MARI_MAX_CONNECTIONS` | 32 | Open app connections at once |
-| `MARI_POSTS_PER_MINUTE` | 240 | POSTs in a rolling minute across the app |
+| `MARI_POSTS_PER_MINUTE` | 240 | State-changing POSTs in a rolling minute across the app |
 | `MARI_DAILY_VISITS` | 3,000 | New visits per UTC day, saved in SQLite |
 | `MARI_DAILY_CALLS` | 300 | Model calls per UTC day, saved in SQLite and including retries |
 | `MARI_HOUSE_COOLDOWN_SECONDS` | 600 | Seconds between starts at the same house |
 | `MARI_DAILY_HOUSE_VISITS` | 40 | Night visits started per UTC day, saved in SQLite |
 
-A finished visit keeps its songs, result, awards and counts. Visitor lines
-are erased when the visit ends. A new visit also expires visits that have been
-idle for more than ten minutes and erases their visitor lines. For local replay
-recording, run `python3 play.py --keep-words` on the default loopback bind.
+A finished visit keeps its songbook verses, result, awards and counts. Visitor
+lines and model-written verses are erased when the visit ends. The server
+expires visits idle for more than ten minutes at startup and checks every
+minute while running. For local replay recording, run
+`python3 play.py --keep-words` on the default loopback bind.
 
 ```sh
 fly sprites console -o "$ORG" -s "$SPRITE"
@@ -216,7 +221,8 @@ no script traffic in the interval. The first subsequent request includes
 connection setup and runs once. The baseline and wake probes use a 105-second
 socket timeout, allowing for Fly’s documented 100 seconds to the first byte.
 Other probes use 15 seconds. A quiet public URL is required to attribute
-the first response to sleep. See [the sleep check](QUESTIONS.md#sleep-state-and-cost).
+the first response to sleep. Close other browser tabs and stop automated probes
+during the wait. Record the wait and the first-response time with the results.
 Warm timings use 30 sequential reads, their median and nearest-rank p95
 for successful responses. The load test sends one read per client from 20
 clients concurrently. The persistence probe adds one visit and lets it in to
@@ -235,10 +241,12 @@ The house reads the same `MARI_GATEWAY`, `MARI_MODEL` and `MARI_REASONING` setti
 Without a working gateway, or after `MARI_DAILY_CALLS` model calls in a UTC day, the house
 answers from its written excuses. It keeps that count in `--db` (default `house.sqlite3`).
 
-Add an entry to the game’s `data/houses.json` and restart the game to load the list.
+Put this roster in the game’s `data/houses.json` and restart the game to load the list.
 
 ```json
-{"id":"kettle","name":"The Kettle","base_url":"https://your-house.example","intro":"The kettle keeps a light on."}
+[
+  {"id":"kettle","name":"The Kettle","base_url":"https://your-house.example","intro":"The kettle keeps a light on."}
+]
 ```
 
 For a local trial, leave off `--host` and use `http://127.0.0.1:8080` in the roster.
@@ -273,14 +281,18 @@ Run the restart line **after** installing the replacement. For a code-only
 rollback, open a console and run
 `sh "$HOME/rhyme/releases/$PREVIOUS/deploy/install.sh"` with `PREVIOUS` set
 inside the Sprite to the known-good commit, exit, and run the restart line
-again. Both releases point to the shared database. If the application has
-changed its SQLite schema incompatibly, use a tested compatible release or
-a checkpoint restore with explicit approval of the data rewind.
+again. The shared database and `mari.env` stay in the state directory.
+Re-export the settings when rolling back to an installer that predates
+`mari.env`. If the application has changed its SQLite schema incompatibly,
+use a tested compatible release or a checkpoint restore with explicit
+approval of the data rewind.
 
 **[Human confirmation] [Script] [Credit]** For a full rollback, set
 `CHECKPOINT` locally to the recorded ID and confirm the restore in flyctl.
-It replaces files and services, including the database. Verify the restored
-service and check URL access before reopening.
+It replaces files and services, including the database. Restoring an earlier
+database also restores the AI call count for that UTC day and any text erased
+since the checkpoint. On startup the game expires idle visits and erases their
+text. Verify the restored service and check URL access before reopening.
 
 ```sh
 fly sprites restore -o "$ORG" -s "$SPRITE" "$CHECKPOINT"

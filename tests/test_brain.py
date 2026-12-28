@@ -283,7 +283,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((status, turn["verse"]["source"]), (200, "bank"))
         self.assertEqual(self.stats()["calls_today"], 2)
 
-    def test_database_can_write_and_stale_verse_is_never_counted(self):
+    def test_waiting_for_model_blocks_other_actions_and_prevents_expiry(self):
         self.start_app()
         called, release = Event(), Event()
 
@@ -294,18 +294,83 @@ class GatewayTests(unittest.TestCase):
 
         self.gateway.plan = wait
         visit = self.new()
+        path = f"/api/visits/{visit['id']}"
         with ThreadPoolExecutor(2) as runner:
             pending = runner.submit(self.answer, visit)
             try:
                 self.assertTrue(called.wait(2))
-                finished = runner.submit(self.request, "POST", f"/api/visits/{visit['id']}/let-in")
-                status, invited = finished.result(timeout=2)
-                self.assertEqual((status, invited["outcome"]), (200, "came_in"))
+                for action, body in (("answer", {"line": "Another line by the door."}),
+                                     ("hint", None), ("let-in", None)):
+                    status, error = self.request("POST", f"{path}/{action}", body)
+                    self.assertEqual(status, 409)
+                    self.assertEqual(error["error"]["code"], "stale_turn")
+                with self.app.store.write() as db:
+                    encoded = db.execute("SELECT record FROM visits WHERE id = ?", (visit["id"],)).fetchone()[0]
+                    record = json.loads(encoded)
+                    record["match"]["last_at"] -= 601
+                    db.execute("UPDATE visits SET record = ? WHERE id = ?", (json.dumps(record), visit["id"]))
+                self.assertIsNone(self.request("GET", path)[1]["outcome"])
+                with self.app.store.write() as db:
+                    self.app.store.expire_abandoned(db, time.time())
+                    self.assertIsNone(db.execute("SELECT outcome FROM visits WHERE id = ?",
+                                                 (visit["id"],)).fetchone()[0])
+                self.new()
             finally:
                 release.set()
-            status, error = pending.result(timeout=2)
-        self.assertEqual((status, error["error"]["code"]), (409, "stale_turn"))
-        self.assertEqual((self.stats()["calls_today"], self.stats()["lines_written"]), (1, 0))
+            status, next_turn = pending.result(timeout=2)
+        self.assertEqual((status, next_turn["verse"]["source"]), (200, "model"))
+        self.assertEqual((self.stats()["calls_today"], self.stats()["lines_written"]), (1, 1))
+
+    def test_model_exception_releases_the_pending_turn(self):
+        store = VisitStore(self.database)
+        visit = store.create()
+        ending = self.hints[visit["verse"]["target"]][0]
+        body = json.dumps({"line": f"We polished the floor near the {ending}."}).encode()
+        with patch.object(store, "write_verse", side_effect=RuntimeError("model failed")):
+            with self.assertRaisesRegex(RuntimeError, "model failed"):
+                store.read_or_act(visit["id"], "answer", body)
+        self.assertEqual(store.read_or_act(visit["id"], "let-in")["outcome"], "came_in")
+
+    def test_end_response_keeps_model_verse_then_saved_visit_erases_it(self):
+        self.start_app()
+        visit = self.new()
+        _, turn = self.answer(visit)
+        path = f"/api/visits/{visit['id']}"
+        self.assertEqual(turn["verse"]["source"], "model")
+        status, ended = self.request("POST", path + "/let-in")
+        self.assertEqual((status, ended["verse"]), (200, turn["verse"]))
+        self.assertEqual(ended["events"][-2]["text"],
+                         "\n".join(ended["verse"][key] for key in ("line1", "line2")))
+        _, later = self.request("GET", path)
+        self.assertIsNone(later["events"][-2]["text"])
+        self.assertEqual(later["events"][1]["text"], visit["events"][1]["text"])
+        self.assertEqual([later["verse"][key] for key in ("line1", "line2", "target")],
+                         ["", "", None])
+        self.assertNotIn(turn["verse"]["line1"].encode(), self.database.read_bytes())
+        with self.app.store.read() as db:
+            current, record = self.app.store.load(db, visit["id"])
+        self.assertEqual(self.app.store.next_bank_verse(current, record)[0].source, "bank")
+
+    def test_reopening_scrubs_untagged_model_verses_from_old_records(self):
+        store = VisitStore(self.database, keep_words=True)
+        visit = store.create()
+        for excuse in ("We hung ribbons near the", "The badger left a broom by the"):
+            target = visit["verse"]["target"]
+            used = {rhyme.last_word(line) for line in visit["answers"]}
+            ending = next(word for word in self.hints[target] if word not in used)
+            visit = store.read_or_act(visit["id"], "answer",
+                                      json.dumps({"line": f"{excuse} {ending}."}).encode())
+        ended = store.read_or_act(visit["id"], "let-in")
+        with store.write() as db:
+            encoded = db.execute("SELECT record FROM visits").fetchone()[0]
+            record = json.loads(encoded)
+            for event in record["events"]:
+                event.pop("source", None)
+            db.execute("UPDATE visits SET record = ?", (json.dumps(record),))
+        reopened = VisitStore(self.database).read_or_act(visit["id"])
+        verses = [event["text"] for event in reopened["events"] if event["kind"] == "verse"]
+        self.assertEqual(verses, [ended["events"][1]["text"], None, None])
+        self.assertIsNone(reopened["verse"]["target"])
 
     def test_daily_call_limit_is_atomic_and_survives_reopening(self):
         os.environ["MARI_DAILY_CALLS"] = "2"

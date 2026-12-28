@@ -27,12 +27,14 @@ RULES = (
     "Mari's second line. Perfect and near rhymes count. The target itself, a homophone, "
     "a previously accepted ending, and a recycled excuse do not count. Three accepted "
     "excuses turn Mari away. Two misses across the visit let her in and add an ornament "
-    "to the horse. An unknown ending or an overlong line gives you a free retry. "
+    "to the horse. An unknown ending or an overlong line gives you a free retry, "
+    "up to five per song. Further attempts of either kind count as misses. "
     "An impolite line stops the visit. A visit expires after ten minutes of inactivity."
 )
 INSTRUCTIONS = (
     "Call hear_the_knock to begin. Call sing_back with the current visit_id and after "
-    "until an outcome appears, or call let_her_in to invite Mari in. "
+    "until an outcome appears. Use the current visit_id and after with ask_for_hint "
+    "for a rhyme or let_her_in to invite Mari in. "
     "Use look_at_the_horse for the shared wins, losses, and ornaments."
 )
 START_AGAIN = "Call hear_the_knock to start a new visit."
@@ -56,7 +58,7 @@ AFTER = {
 OUTCOME = {"enum": [None, "turned_away", "came_in", "stopped", "expired"]}
 VERSE = {
     "lines": {"type": "array", "items": TEXT, "minItems": 2, "maxItems": 2},
-    "target": TEXT,
+    "target": NULLABLE_TEXT,
     "round": {"type": "integer", "minimum": 1},
     "after": AFTER,
 }
@@ -110,11 +112,18 @@ TOOLS = {tool["name"]: tool for tool in (
     ),
     _tool(
         "let_her_in",
-        "Open the door on an active visit using its visit_id. This ends the visit as a "
+        "Open the door on an active visit using its visit_id and latest after. This ends the visit as a "
         "loss for the house and adds the returned ornament to the horse. Call "
         "look_at_the_horse to see the tally, or hear_the_knock for another visit.",
-        {"visit_id": VISIT_ID}, {"visit_id": VISIT_ID, "after": AFTER, **END},
+        {"visit_id": VISIT_ID, "after": AFTER}, {"visit_id": VISIT_ID, "after": AFTER, **END},
         destructive=True, idempotent=True,
+    ),
+    _tool(
+        "ask_for_hint",
+        "Get suggested rhymes for the current song using its visit_id and latest after.",
+        {"visit_id": VISIT_ID, "after": AFTER},
+        {"visit_id": VISIT_ID, "after": AFTER, "words": {"type": "array", "items": TEXT}},
+        idempotent=True,
     ),
     _tool(
         "look_at_the_horse",
@@ -152,8 +161,7 @@ def _empty(handler, status, *, allow=None):
     handler.end_headers()
 
 
-def _public_origin():
-    value = os.environ.get("MARI_PUBLIC_ORIGIN", "").strip()
+def _normalize_origin(value):
     if re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(?::[0-9]{1,5})?/?",
                     value, re.IGNORECASE):
         try:
@@ -168,11 +176,16 @@ def _public_origin():
     return ""
 
 
+def _public_origins():
+    return [origin for value in os.environ.get("MARI_PUBLIC_ORIGIN", "").split(",")
+            if (origin := _normalize_origin(value.strip()))]
+
+
 def _origin_allowed(handler):
     origins = handler.headers.get_all("Origin", [])
     port = handler.server.server_port
     suffix = f":{port}" if port != 80 else ""
-    allowed = {f"http://127.0.0.1{suffix}", f"http://localhost{suffix}", _public_origin()}
+    allowed = {f"http://127.0.0.1{suffix}", f"http://localhost{suffix}", *_public_origins()}
     return not origins or (len(origins) == 1 and bool(origins[0]) and origins[0] in allowed)
 
 
@@ -296,12 +309,13 @@ def _tool_error(code, message, next_step, **data):
 
 
 def _store_error(store, error, visit_id):
+    if error.retry_after is not None:
+        return _tool_error(error.code, str(error), f"Try again in {error.retry_after} seconds.")
     if error.code == "stale_turn":
         visit = _visit(store.read_or_act(visit_id))
         next_step = ("Use the returned target and after to sing back."
                      if visit["outcome"] is None else START_AGAIN)
-        return _tool_error(error.code, "Mari has moved on since that event.", next_step,
-                           visit=visit)
+        return _tool_error(error.code, str(error), next_step, visit=visit)
     if error.code in {"visit_not_found", "wrong_state"}:
         message = ("That visit was not found." if error.code == "visit_not_found"
                    else "That visit has ended.")
@@ -338,7 +352,7 @@ def _turn_result(view, *, singing):
         next_step = next_step or "Try a new excuse for the same target."
         summary = f"Mari asks you to try again ({reason}). {next_step}"
     if outcome and singing and not data["accepted"] and reason:
-        summary += f" Reason: {reason}."
+        summary += f" {feedback['help']}" if reason == "retry_limit" else f" Reason: {reason}."
     return _tool_result({**data, "next_step": next_step}, summary)
 
 
@@ -371,6 +385,8 @@ def _call_tool(store, params, api_error):
         try:
             visit = _visit(store.create())
         except api_error as error:
+            if error.code == "post_limit":
+                return _store_error(store, error, None)
             return _tool_error(error.code, str(error), "Come back after midnight UTC.")
         return _tool_result({**visit, "rules": RULES}, "\n".join(visit["lines"]))
     if name == "look_at_the_horse":
@@ -381,14 +397,19 @@ def _call_tool(store, params, api_error):
 
     visit_id = arguments["visit_id"]
     singing = name == "sing_back"
+    data = {"after": arguments["after"]}
+    action = "hint" if name == "ask_for_hint" else "let-in"
+    if singing:
+        action = "answer"
+        data["line"] = arguments["line"]
     try:
-        if singing:
-            body = json.dumps({"line": arguments["line"], "after": arguments["after"]}).encode()
-            view = store.read_or_act(visit_id, "answer", body)
-        else:
-            view = store.read_or_act(visit_id, "let-in")
+        view = store.read_or_act(visit_id, action, json.dumps(data).encode())
     except api_error as error:
         return _store_error(store, error, visit_id)
+    if action == "hint":
+        words = next(hint["words"] for hint in view["hints"] if hint["round"] == view["round"])
+        return _tool_result({"visit_id": visit_id, "after": data["after"], "words": words},
+                            f"Try {', '.join(words)}.")
     return _turn_result(view, singing=singing)
 
 
@@ -455,7 +476,7 @@ def _post(handler, api_error):
 
 
 def _llms_text():
-    endpoint = _public_origin() + "/mcp"
+    endpoint = next(iter(_public_origins()), "") + "/mcp"
     return f"""# Rhyme or Let Me In
 
 {RULES}
@@ -504,7 +525,8 @@ Use the returned target for the next rhyme. An outcome ends the visit.
 - POST /api/visits/<id>/answer with {{"line":"We just scrubbed the floor!","after":2}}
   when the target is "door" and the latest event number is 2.
 - GET /api/visits/<id> to refresh a visit and its event number.
-- POST /api/visits/<id>/let-in with {{}} to invite Mari in.
+- POST /api/visits/<id>/let-in with {{"after":2}} to invite Mari in.
+- POST /api/visits/<id>/hint with {{"after":2}} for suggested rhymes.
 - GET /api/horse to read the wins, losses, and ornaments.
 
 ## A house on Mari’s night rounds

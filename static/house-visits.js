@@ -16,7 +16,7 @@
   };
   let houses = [];
   let viewing = 0;
-  let pollTimer;
+  let activePoll;
 
   function appendLine(text, speaker, live) {
     const atEnd = live && log.scrollHeight - log.scrollTop - log.clientHeight < 10;
@@ -50,11 +50,17 @@
 
   function showHistory(visits) {
     byId("night-history").hidden = visits.length === 0;
+    const list = byId("night-history-list");
+    const active = document.activeElement;
+    const focusedId = list.contains(active) ? active.dataset.visitId : undefined;
+    let focusedButton;
     const entries = visits.map((visit) => {
       const item = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
       button.className = "quiet-button";
+      button.dataset.visitId = String(visit.id);
+      if (button.dataset.visitId === focusedId) focusedButton = button;
       const time = new Date(visit.started_at * 1000).toLocaleString([], {
         month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
       });
@@ -65,14 +71,14 @@
       item.append(button, result);
       return item;
     });
-    byId("night-history-list").replaceChildren(...entries);
+    list.replaceChildren(...entries);
+    focusedButton?.focus({preventScroll: true});
   }
 
   async function showVisit(id, name, live = false) {
-    clearTimeout(pollTimer);
     const token = ++viewing;
+    if (live || activePoll?.id === id) activePoll = {id, token};
     let shown = 0;
-    let wasLive = live;
     byId("night-destination").textContent = `At ${name}`;
     byId("night-visit").hidden = false;
     log.replaceChildren();
@@ -81,23 +87,30 @@
 
     async function poll() {
       try {
+        if (token !== viewing && activePoll?.token !== token) return;
         const visit = await request(`${endpoint}/${id}`);
-        if (token !== viewing) return;
-        wasLive ||= visit.outcome === null;
-        const lines = visit.events.slice(shown).flatMap((event) => eventLines(event, visit));
-        for (const [line, speaker] of lines) {
-          appendLine(line, speaker, wasLive);
-          if (wasLive) await new Promise((resolve) => setTimeout(resolve, 220));
-          if (token !== viewing) return;
+        if (token !== viewing && activePoll?.token !== token) return;
+        if (visit.outcome === null) activePoll = {id, token};
+        if (token === viewing) {
+          const lines = visit.events.slice(shown).flatMap((event) => eventLines(event, visit));
+          const live = activePoll?.token === token;
+          for (const [line, speaker] of lines) {
+            appendLine(line, speaker, live);
+            if (live) await new Promise((resolve) => setTimeout(resolve, 220));
+            if (token !== viewing) break;
+          }
+          shown = visit.events.length;
         }
-        shown = visit.events.length;
+        if (activePoll?.token !== token) return;
         if (visit.outcome === null) {
-          feedback.textContent = "Listening at the door…";
-          pollTimer = setTimeout(poll, 700);
-        } else if (wasLive) {
-          feedback.textContent = "";
-          const {visits} = await request(endpoint);
-          if (token === viewing) showHistory(visits);
+          if (token === viewing) feedback.textContent = "Listening at the door…";
+          setTimeout(poll, 700);
+        } else {
+          activePoll = undefined;
+          if (token === viewing) feedback.textContent = "";
+          const [{visits}, horse] = await Promise.all([request(endpoint), request("/api/horse")]);
+          renderHorse(horse);
+          if (!activePoll) showHistory(visits);
         }
       } catch (error) {
         if (token === viewing) feedback.textContent = error.status ? error.message : "Open the visit to read it again.";

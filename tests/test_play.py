@@ -163,6 +163,54 @@ class PlayTests(unittest.TestCase):
                              "perfect")
         self.assertEqual(self.request("GET", path)[1]["hints"], visit["hints"])
 
+    def test_repeated_hints_return_the_first_record_for_each_round(self):
+        _, path = self.start_visit()
+        first = self.request("POST", path + "/hint")[1]
+        with ThreadPoolExecutor(4) as pool:
+            repeats = list(pool.map(lambda _: self.request("POST", path + "/hint"), range(4)))
+        for status, repeat in repeats:
+            self.assertEqual(status, 200)
+            self.assertEqual(repeat["hints"], first["hints"])
+        word = first["hints"][0]["words"][0]
+        self.assertEqual(self.request("POST", path + "/answer", {"line": f"We waxed the {word}."})[0], 200)
+        status, second = self.request("POST", path + "/hint")
+        self.assertEqual(status, 200)
+        self.assertEqual([hint["round"] for hint in second["hints"]], [1, 2])
+
+    def test_hint_and_invite_check_after_when_supplied(self):
+        initial, path = self.start_visit()
+        after = initial["events"][-1]["number"]
+        status, turn = self.request("POST", path + "/answer", {"line": "Too short", "after": after})
+        self.assertEqual(status, 200)
+        for action in ("hint", "let-in"):
+            self.assert_error(self.request("POST", f"{path}/{action}", {"after": after}),
+                              409, "stale_turn")
+            self.assert_error(self.request("POST", f"{path}/{action}", {"after": False}),
+                              400, "invalid_after")
+        self.assertEqual(self.request("GET", path)[1]["hints"], [])
+        after = turn["events"][-1]["number"]
+        self.assertEqual(self.request("POST", path + "/hint", {"after": after})[0], 200)
+        self.assertEqual(self.request("POST", path + "/let-in", {"after": after})[1]["outcome"], "came_in")
+        self.assert_error(self.request("POST", path + "/hint", {"after": after}), 409, "stale_turn")
+
+    def test_free_retries_share_a_limit_and_reset_for_the_next_song(self):
+        initial, path = self.start_visit()
+        for index in range(6):
+            line = "We have run out of zzqzx." if index % 2 == 0 else "The scarf is " + 160 * "a"
+            status, visit = self.request("POST", path + "/answer", {"line": line})
+            self.assertEqual(status, 200)
+            self.assertEqual(visit["stumbled"], index == 5)
+        self.assertEqual(visit["feedback"]["reason"], "retry_limit")
+        self.assertIn("five free retries", visit["feedback"]["help"])
+        word = self.server.store.bank["hints"][initial["verse"]["target"]][0]
+        self.assertEqual(self.request("POST", path + "/answer", {"line": f"We waxed the {word}."})[1]["round"], 2)
+        for _ in range(5):
+            status, visit = self.request("POST", path + "/answer", {"line": "We have run out of zzqzx."})
+            self.assertEqual((status, visit["feedback"]["reason"], visit["outcome"]), (200, "unknown_word", None))
+        status, visit = self.request("POST", path + "/answer", {"line": "We have run out of zzqzx."})
+        self.assertEqual((status, visit["feedback"]["reason"], visit["outcome"]),
+                         (200, "retry_limit", "came_in"))
+
     def test_free_retries_and_politeness_use_referee_rules(self):
         _, path = self.start_visit()
         for line, reason in [
@@ -209,6 +257,35 @@ class PlayTests(unittest.TestCase):
         for path in ("/data/bank.json", "/static/../play.py", "/static/%2e%2e/docs/referee.md", "/static/"):
             with self.subTest(path=path):
                 self.assert_error(self.request("GET", path), 404, "not_found")
+
+
+class PageTests(unittest.TestCase):
+    def test_night_visit_completion_refreshes_the_horse_and_count(self):
+        script = (ROOT / "static" / "house-visits.js").read_text(encoding="utf-8")
+        self.assertRegex(script, r'activePoll = undefined;[\s\S]*?\{visits\}, horse\].*request\("/api/horse"\)')
+        self.assertIn("renderHorse(horse);", script)
+        game = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
+        self.assertIn("const count = horse.ornament_count;", game)
+        self.assertIn('byId("ornament-count").textContent = `${count}', game)
+        self.assertIn('id="ornament-count"', (ROOT / "static" / "index.html").read_text(encoding="utf-8"))
+
+    def test_history_restores_focus_by_visit_id(self):
+        script = (ROOT / "static" / "house-visits.js").read_text(encoding="utf-8")
+        self.assertIn("list.contains(active) ? active.dataset.visitId", script)
+        self.assertIn("button.dataset.visitId === focusedId", script)
+        self.assertRegex(script, r"replaceChildren\(\.\.\.entries\);\s+focusedButton\?\.focus")
+
+    def test_turn_actions_send_after_and_new_song_is_announced_with_verdict(self):
+        script = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
+        self.assertRegex(script, r'"POST", \{\s*\.\.\.data, after: visit.events.length')
+        self.assertIn('announce(text, tone, nextVerse);', script)
+        self.assertIn('${verse.line1} ${verse.line2}', script)
+        self.assertRegex(script, r"feedbackBox.textContent = text;[\s\S]*?feedbackBox.append\(song\)")
+
+    def test_start_isolates_storage_errors_from_loading_and_rendering_a_visit(self):
+        script = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
+        for method in ("getItem", "setItem"):
+            self.assertRegex(script, rf"try \{{ [^\n]*sessionStorage\.{method}\(.*\); \}} catch \{{\}}")
 
 
 class BankTests(unittest.TestCase):

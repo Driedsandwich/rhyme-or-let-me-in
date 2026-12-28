@@ -59,6 +59,7 @@ class HouseAgent:
         self.database = database
         self.daily_calls = env_limit("MARI_DAILY_CALLS", 300)
         with closing(sqlite3.connect(database)) as db, db:
+            db.execute("PRAGMA journal_mode = DELETE")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS daily_usage (
                     day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0
@@ -106,10 +107,10 @@ class HouseHandler(PlayHandler):
                         f'<h1>{name}</h1><p>This house is on the list.</p></html>')
                 self.respond(200, "text/html; charset=utf-8", page.encode("utf-8"))
             elif self.path == "/door" and self.command == "POST":
-                self.server.admit_post()
                 turn = json_body(self.read_body(), door.TURN_FIELDS,
                                  message="Send the two lines and the details of Mari's knock.")
                 self.validate_turn(turn)
+                self.server.admit_post()
                 self.respond_json(200, self.server.agent.reply(turn))
             else:
                 self.send_error(404)

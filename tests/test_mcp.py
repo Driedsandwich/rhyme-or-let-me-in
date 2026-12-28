@@ -1,5 +1,6 @@
 """Exercise both MCP revisions through the real loopback HTTP server."""
 
+from collections import deque
 import http.client
 import json
 import os
@@ -18,7 +19,7 @@ LEGACY = "2025-11-25"
 VERSION_HEADER = "MCP-Protocol-Version"
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
-TOOL_NAMES = ["hear_the_knock", "sing_back", "let_her_in", "look_at_the_horse"]
+TOOL_NAMES = ["hear_the_knock", "sing_back", "let_her_in", "ask_for_hint", "look_at_the_horse"]
 
 
 class McpTests(unittest.TestCase):
@@ -152,15 +153,30 @@ class McpTests(unittest.TestCase):
 
     def test_let_her_in_and_retry_ended_visit(self):
         visit = self.tool("hear_the_knock")
-        args = {"visit_id": visit["visit_id"]}
+        args = {"visit_id": visit["visit_id"], "after": visit["after"]}
         result = self.tool("let_her_in", args)
         self.assertEqual((result["outcome"], result["reason"]), ("came_in", "invited"))
         self.assertTrue(result["award"]["name"])
-        error = self.tool("let_her_in", args, error=True)
+        self.assertEqual(self.tool("let_her_in", args, error=True)["code"], "stale_turn")
+        error = self.tool("let_her_in", {**args, "after": result["after"]}, error=True)
         self.assertEqual(error["code"], "wrong_state")
         self.assertIn("hear_the_knock", error["next_step"])
         self.assertEqual(self.sing(visit, "We just scrubbed the floor!", error=True)["code"],
                          "wrong_state")
+
+    def test_hint_and_invite_require_and_check_after(self):
+        visit = self.tool("hear_the_knock")
+        next_turn = self.sing(visit, "Too short")
+        args = {"visit_id": visit["visit_id"]}
+        for name in ("let_her_in", "ask_for_hint"):
+            self.assertEqual(self.tool(name, args, error=True)["code"], "invalid_arguments")
+            stale = self.tool(name, {**args, "after": visit["after"]}, error=True)
+            self.assertEqual((stale["code"], stale["visit"]["after"]), ("stale_turn", next_turn["after"]))
+        args["after"] = next_turn["after"]
+        hint = self.tool("ask_for_hint", args)
+        self.assertEqual(hint, {**args, "words": self.hints[visit["target"]]})
+        self.assertEqual(self.tool("ask_for_hint", args), hint)
+        self.assertEqual(self.tool("let_her_in", args)["outcome"], "came_in")
 
     def test_unknown_ending_gives_a_free_retry(self):
         visit = self.tool("hear_the_knock")
@@ -170,6 +186,43 @@ class McpTests(unittest.TestCase):
         self.assertIn("familiar", retry["next_step"])
         first_miss = self.sing(retry, "Too short")
         self.assertIsNone(first_miss["outcome"])
+
+    def test_free_retry_limit_reports_misses_even_on_the_ending_turn(self):
+        turn = self.tool("hear_the_knock")
+        for _ in range(5):
+            turn = self.sing(turn, "Nobody can pronounce quuxzzxx.")
+        turn = self.sing(turn, "Nobody can pronounce quuxzzxx.")
+        self.assertEqual(turn["reason"], "retry_limit")
+        self.assertIn("five free retries", turn["next_step"])
+        status, payload, _ = self.rpc("tools/call", {"name": "sing_back", "arguments": {
+            "visit_id": turn["visit_id"], "after": turn["after"], "line": "Nobody can pronounce quuxzzxx.",
+        }})
+        self.assertEqual(status, 200)
+        result = payload["result"]
+        self.assertEqual(result["structuredContent"]["outcome"], "came_in")
+        self.assertIn("counts as a miss", result["content"][0]["text"])
+
+    def test_read_only_and_invalid_mcp_requests_do_not_spend_shared_post_slots(self):
+        with patch.multiple(self.server, post_limit=2, posts=deque(), visit_posts={}, create=True):
+            self.assertEqual(self.rpc("tools/list")[0], 200)
+            self.tool("look_at_the_horse")
+            self.tool("sing_back", {"after": True}, error=True)
+            self.assertEqual(self.post(raw=b"{")[0], 400)
+            self.assertEqual(self.request("POST", "/api/visits")[0], 201)
+            visit = self.tool("hear_the_knock")
+            self.assertEqual(self.tool("hear_the_knock", error=True)["code"], "post_limit")
+            limit = self.sing(visit, "Too short", error=True)
+            self.assertEqual(limit["code"], "post_limit")
+            self.assertIn("seconds", limit["next_step"])
+            self.tool("look_at_the_horse")
+            self.assertEqual(self.request("POST", "/api/visits")[0], 429)
+
+    def test_visit_post_limit_is_a_tool_error(self):
+        with patch("play.VISIT_POST_LIMIT", 1, create=True):
+            visit = self.tool("hear_the_knock")
+            turn = self.sing(visit, "Too short")
+            self.assertEqual(self.sing(turn, "Too short", error=True)["code"], "visit_post_limit")
+            self.tool("hear_the_knock")
 
     def test_stale_after_can_recover_using_latest_visit(self):
         visit = self.tool("hear_the_knock")
@@ -182,7 +235,7 @@ class McpTests(unittest.TestCase):
         self.assertEqual(self.sing(error["visit"], "Too short")["outcome"], "came_in")
 
     def test_missing_visit_is_actionable(self):
-        result = self.tool("let_her_in", {"visit_id": "missing"}, error=True)
+        result = self.tool("let_her_in", {"visit_id": "missing", "after": 2}, error=True)
         self.assertEqual(result["code"], "visit_not_found")
         self.assertIn("hear_the_knock", result["next_step"])
 
@@ -261,7 +314,7 @@ class McpTests(unittest.TestCase):
 
     def test_notifications_acknowledge_without_acting(self):
         visit = self.tool("hear_the_knock")
-        args = {"visit_id": visit["visit_id"]}
+        args = {"visit_id": visit["visit_id"], "after": visit["after"]}
         status, body, headers = self.rpc("tools/call", {"name": "let_her_in", "arguments": args},
                                          request_id=None)
         self.assertEqual((status, body, headers["Content-Length"]), (202, b"", "0"))
@@ -319,6 +372,11 @@ class McpTests(unittest.TestCase):
             self.assertEqual(self.request("GET", "/mcp", headers={
                 "Origin": "https://bad.example",
             })[0], 403)
+
+    def test_mcp_accepts_each_configured_public_origin(self):
+        with patch.dict(os.environ, {"MARI_PUBLIC_ORIGIN": "https://mari.example/ , https://play.example/"}):
+            for origin in ("https://mari.example", "https://play.example"):
+                self.assertEqual(self.rpc("tools/list", headers={"Origin": origin})[0], 200)
 
     def test_llms_txt_and_page_link(self):
         with patch.dict(os.environ, {"MARI_PUBLIC_ORIGIN": ""}):

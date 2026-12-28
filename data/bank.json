@@ -308,6 +308,7 @@
     "too_long": "Trim your excuse to 160 characters and try again.",
     "too_short": "Try an excuse with at least four words.",
     "unknown_word": "Try a familiar last word or ask for a rhyme.",
+    "retry_limit": "You used all five free retries for this song. This attempt counts as a miss.",
     "same_word": "Choose a rhyming word with a different opening sound.",
     "used_word": "End your next excuse with a word you haven't used.",
     "used_excuse": "Invent a new reason the door has to stay shut.",

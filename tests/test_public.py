@@ -1,7 +1,7 @@
 """Verify the public HTTP boundary and erasure against a real SQLite file."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, redirect_stderr
+from contextlib import closing, contextmanager, redirect_stderr
 from http.client import HTTPConnection
 from io import StringIO
 import json
@@ -10,13 +10,14 @@ from pathlib import Path
 import socket
 import sqlite3
 import tempfile
-from threading import Thread
+from threading import Event, Thread, current_thread
 import time
 import unittest
 from unittest.mock import patch
 
 from mari import rhyme
-from play import ApiError, PlayServer, ROOT, VisitStore
+from house import HouseServer
+from play import ApiError, HouseVisits, PlayServer, ROOT, VisitStore
 
 
 class PublicTests(unittest.TestCase):
@@ -37,9 +38,9 @@ class PublicTests(unittest.TestCase):
         self.addCleanup(thread.join, 3)
         self.addCleanup(self.server.shutdown)
 
-    def request(self, method, path, headers=None):
+    def request(self, method, path, headers=None, body=None):
         with closing(HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)) as connection:
-            connection.request(method, path, headers=headers or {})
+            connection.request(method, path, body=body, headers=headers or {})
             response = connection.getresponse()
             return response.status, response.headers, json.loads(response.read())
 
@@ -77,18 +78,62 @@ class PublicTests(unittest.TestCase):
         status, _, _ = self.request("POST", "/api/visits", {"Origin": "https://any.example"})
         self.assertEqual(status, 201)
 
+    def test_multiple_public_origins(self):
+        os.environ["MARI_PUBLIC_ORIGIN"] = " https://mari.example/ , https://play.example/ "
+        self.start()
+        for origin in ("https://mari.example", "https://play.example", "https://other.example"):
+            with self.subTest(origin=origin):
+                expected = 403 if "other" in origin else 201
+                self.assertEqual(self.request("POST", "/api/visits", {"Origin": origin})[0], expected)
+
     def test_post_limit_spans_all_post_routes_and_resets_after_a_minute(self):
         os.environ["MARI_POSTS_PER_MINUTE"] = "2"
+        os.environ["MARI_PUBLIC_ORIGIN"] = "https://mari.example"
         self.start()
-        self.assertEqual(self.request("POST", "/api/visits")[0], 201)
+        status, _, visit = self.request("POST", "/api/visits")
+        self.assertEqual(status, 201)
+        path = f"/api/visits/{visit['id']}"
         self.assertEqual(self.request("POST", "/api/no-such-route")[0], 404)
+        self.assertEqual(self.request("POST", "/api/horse")[0], 405)
+        self.assertEqual(self.request("POST", "/api/visits", {"Origin": "null"})[0], 403)
+        self.assertEqual(self.request("POST", "/api/visits", body=b"{")[0], 400)
+        self.assertEqual(self.request("POST", path + "/answer", body=b'{"line":false}')[0], 400)
+        self.assertEqual(self.request("POST", path + "/hint")[0], 200)
+        self.assertEqual(self.request("POST", path + "/hint")[0], 200)
         status, headers, body = self.request("POST", "/api/visits")
         self.assertEqual((status, body["error"]["code"]), (429, "post_limit"))
         self.assertIn(int(headers["Retry-After"]), range(1, 61))
         self.assertEqual(self.request("GET", "/api/horse")[0], 200)
-        with self.server.posts_lock:
-            self.server.posts = type(self.server.posts)(value - 60 for value in self.server.posts)
-        self.assertEqual(self.request("POST", "/api/visits")[0], 201)
+        with patch("play.time.monotonic", return_value=time.monotonic() + 60):
+            self.assertEqual(self.request("POST", "/api/visits")[0], 201)
+
+    def test_visit_post_limit_leaves_room_for_other_visits(self):
+        os.environ["MARI_POSTS_PER_MINUTE"] = "23"
+        self.start()
+        _, _, first = self.request("POST", "/api/visits")
+        _, _, second = self.request("POST", "/api/visits")
+        path = f"/api/visits/{first['id']}"
+        for round_number in range(1, 4):
+            status, _, visit = self.request("POST", path + "/hint")
+            self.assertEqual((status, visit["round"]), (200, round_number))
+            for _ in range(5):
+                status, _, visit = self.request("POST", path + "/answer",
+                                                body=b'{"line":"We have run out of zzqzx."}')
+                self.assertEqual(status, 200)
+            if round_number < 3:
+                word = visit["hints"][-1]["words"][0]
+                line = ("We repainted our porch near the" if round_number == 1
+                        else "The badger left his broom by the")
+                status, _, _ = self.request("POST", path + "/answer",
+                                            body=json.dumps({"line": f"{line} {word}."}))
+                self.assertEqual(status, 200)
+        status, headers, payload = self.request("POST", path + "/let-in")
+        self.assertEqual(status, 429)
+        self.assertEqual(payload["error"]["code"], "visit_post_limit")
+        self.assertIn(int(headers["Retry-After"]), range(1, 61))
+        self.assertEqual(self.request("POST", f"/api/visits/{second['id']}/let-in")[0], 200)
+        with patch("play.time.monotonic", return_value=time.monotonic() + 60):
+            self.assertEqual(self.request("POST", path + "/let-in")[0], 200)
 
     def test_daily_visit_cap_is_atomic_and_persistent(self):
         os.environ["MARI_DAILY_VISITS"] = "2"
@@ -180,6 +225,123 @@ class PublicTests(unittest.TestCase):
         self.assertEqual(saved["match"]["answers"], [None])
         self.assertEqual(saved["events"][-1]["kind"], "expired")
         self.assertNotIn(text, record)
+
+    def age(self, db, visit_id):
+        record = json.loads(db.execute("SELECT record FROM visits WHERE id = ?", (visit_id,)).fetchone()[0])
+        record["match"]["last_at"] -= 601
+        db.execute("UPDATE visits SET record = ? WHERE id = ?", (json.dumps(record), visit_id))
+
+    def test_server_expires_idle_visits_at_startup(self):
+        store = VisitStore(self.database)
+        first = store.create()
+        line = self.answer(store, first)
+        with store.write() as db:
+            self.age(db, first["id"])
+        self.start()
+        with store.read() as db:
+            outcome, record = db.execute("SELECT outcome, record FROM visits").fetchone()
+        self.assertEqual(outcome, "expired")
+        self.assertNotIn(line, record)
+
+    def test_idle_sweep_recovers_from_a_database_lock_and_stops_on_close(self):
+        locked = Event()
+        with patch("play.SWEEP_INTERVAL", 0.03, create=True), PlayServer(0, self.database) as server:
+            store = server.store
+            visit = store.create()
+            line = self.answer(store, visit)
+            write = store.write
+
+            @contextmanager
+            def try_write():
+                try:
+                    with write(timeout=0) as db:
+                        yield db
+                except sqlite3.Error:
+                    locked.set()
+                    raise
+
+            with self.assertLogs(level="WARNING"), write() as db:
+                self.age(db, visit["id"])
+                with patch.object(store, "write", side_effect=try_write):
+                    self.assertTrue(locked.wait(2))
+            self.assertTrue(server.sweeper.daemon)
+            deadline = time.monotonic() + 2
+            while True:
+                with store.read() as db:
+                    outcome, record = db.execute("SELECT outcome, record FROM visits").fetchone()
+                if outcome or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(outcome, "expired")
+            self.assertNotIn(line, record)
+        self.assertFalse(server.sweeper.is_alive())
+
+    def test_startup_switches_existing_wal_database_to_delete(self):
+        VisitStore(self.database)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode = WAL").fetchone()[0], "wal")
+        self.start()
+        with self.server.store.write() as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+            self.assertEqual(db.execute("PRAGMA secure_delete").fetchone()[0], 1)
+        self.assertFalse(Path(str(self.database) + "-wal").exists())
+
+    def test_house_post_limit_counts_only_valid_knocks(self):
+        os.environ["MARI_POSTS_PER_MINUTE"] = "1"
+        with HouseServer(0, "The Kettle", self.database) as self.server:
+            thread = Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+            thread.start()
+            try:
+                self.assertEqual(self.request("POST", "/door", body=b"{}")[0], 400)
+                turn = {"visit_id": "1", "round": 1, "verse": ["Feet on the floor.", "At the door."],
+                        "must_rhyme_with": "door", "used_lines": [], "last_reason": None}
+                self.assertEqual(self.request("POST", "/door", body=json.dumps(turn))[0], 200)
+                self.assertEqual(self.request("POST", "/door", body=json.dumps(turn))[0], 429)
+            finally:
+                self.server.shutdown()
+                thread.join(2)
+
+    def test_next_night_visit_recovers_an_unfinished_row_after_the_worker_dies(self):
+        os.environ["MARI_HOUSE_COOLDOWN_SECONDS"] = "0"
+        roster = self.database.with_name("houses.json")
+        roster.write_text(json.dumps([{
+            "id": "kettle", "name": "The Kettle", "base_url": "http://127.0.0.1:8080",
+            "intro": "The kettle keeps a light on.",
+        }]))
+        store = VisitStore(self.database)
+        visits = HouseVisits(store, roster)
+        knocked = Event()
+        workers = []
+        write = store.write
+
+        def knock(*_args):
+            workers.append(current_thread())
+            knocked.set()
+            return {"action": "let_in"}
+
+        def locked_write(*args, **kwargs):
+            if workers and current_thread() is workers[0]:
+                raise sqlite3.OperationalError("database is locked")
+            return write(*args, **kwargs)
+
+        with (patch.object(visits.client, "knock", side_effect=knock),
+              patch.object(store, "write", side_effect=locked_write),
+              self.assertLogs(level="ERROR")):
+            first = visits.start("kettle")["id"]
+            self.assertTrue(knocked.wait(2))
+            workers[0].join(2)
+        self.assertFalse(workers[0].is_alive())
+        stranded = visits.detail(first)
+        self.assertIsNone(stranded["outcome"])
+        knocked.clear()
+        with patch.object(visits.client, "knock", side_effect=knock):
+            second = visits.start("kettle")["id"]
+            self.assertTrue(knocked.wait(2))
+            workers[1].join(2)
+        recovered = visits.detail(first)
+        self.assertEqual(recovered["outcome"], "interrupted")
+        self.assertEqual(recovered["events"][:-1], stranded["events"])
+        self.assertEqual(visits.detail(second)["outcome"], "came_in")
 
     def test_keep_words_is_local_and_default_reopen_erases_retained_records(self):
         with self.assertRaisesRegex(ValueError, "--keep-words requires"):

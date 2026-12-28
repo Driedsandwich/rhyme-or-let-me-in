@@ -48,9 +48,15 @@ function setBusy(value) {
   again.setAttribute("aria-disabled", String(busy));
 }
 
-function announce(text, tone = "") {
+function announce(text, tone = "", verse) {
   feedbackBox.dataset.tone = tone;
   feedbackBox.textContent = text;
+  if (verse) {
+    const song = document.createElement("span");
+    song.className = "sr-only";
+    song.textContent = ` ${verse.line1} ${verse.line2}`;
+    feedbackBox.append(song);
+  }
 }
 
 function openPeephole(focusAnswer = false) {
@@ -105,9 +111,11 @@ function renderRhymeHelp(current) {
   if (hintsBox.textContent !== words) hintsBox.textContent = words;
 }
 
-function renderOrnaments(current, entering) {
+function renderHorse(horse, entering = false, award) {
+  const count = horse.ornament_count;
+  byId("ornament-count").textContent = `${count} ${count === 1 ? "ornament" : "ornaments"}`;
   const container = byId("ornaments");
-  const currentIds = current.horse.ornaments.map((ornament) => ornament.id);
+  const currentIds = horse.ornaments.map((ornament) => ornament.id);
   if (container.dataset.ids === currentIds.join()) return;
   container.dataset.ids = currentIds.join();
   const hooks = new Map();
@@ -127,7 +135,7 @@ function renderOrnaments(current, entering) {
     piece.style.width = `${13 * size}%`;
     piece.style.height = `${8.7 * size}%`;
     piece.style.rotate = `${(x < 50 ? -13 : 15) + direction * offset * 5}deg`;
-    if (entering && index === currentIds.lastIndexOf(current.award.id)) {
+    if (entering && index === currentIds.lastIndexOf(award.id)) {
       piece.classList.add("fresh");
     }
     return piece;
@@ -153,7 +161,7 @@ function render(current, animate = false) {
   byId("erasure-note").hidden = current.horse.keep_words === true;
   byId("model-note").hidden = !current.horse.brain.configured;
   door.classList.toggle("horse-nearer", current.events.some((event) => event.kind === "stumble"));
-  renderOrnaments(current, entering);
+  renderHorse(current.horse, entering, current.award);
 
   if (over) {
     renderOutcome(current, entering, animate && !reducedMotion.matches);
@@ -232,7 +240,8 @@ function showResult(current, target) {
       text = [title, text].filter(Boolean).join(" ");
     }
   }
-  announce(text, tone);
+  const nextVerse = result?.kind === "answer" && current.state !== "over" ? current.verse : undefined;
+  announce(text, tone, nextVerse);
   // The outcome card already shows this; keep it for screen readers only.
   feedbackBox.classList.toggle("sr-only", current.state === "over" && tone !== "stumble");
 }
@@ -247,7 +256,10 @@ async function start(resume = false) {
   hintsBox.textContent = "";
   answerInput.value = "";
   try {
-    const saved = resume ? sessionStorage.getItem(sessionKey) : null;
+    let saved;
+    if (resume) {
+      try { saved = sessionStorage.getItem(sessionKey); } catch {}
+    }
     let current;
     if (saved) {
       try {
@@ -258,7 +270,7 @@ async function start(resume = false) {
     }
     const fresh = !current;
     if (fresh) current = await request("/api/visits", "POST");
-    sessionStorage.setItem(sessionKey, current.id);
+    try { sessionStorage.setItem(sessionKey, current.id); } catch {}
     render(current);
     if (fresh) {
       startKnock();
@@ -292,7 +304,9 @@ async function act(action, data) {
   }
   const {id, verse: {target}} = visit;
   try {
-    const current = await request(`/api/visits/${id}/${action}`, "POST", data);
+    const current = await request(`/api/visits/${id}/${action}`, "POST", {
+      ...data, after: visit.events.length
+    });
     render(current, action !== "hint");
     if (action !== "hint") showResult(current, target);
     if (current.state === "over") {
@@ -334,7 +348,7 @@ byId("answer-form").addEventListener("submit", (event) => {
     answerInput.focus();
     return;
   }
-  act("answer", {line: answerInput.value, after: visit.events.length});
+  act("answer", {line: answerInput.value});
 });
 byId("hint").addEventListener("click", () => act("hint"));
 byId("let-in").addEventListener("click", () => act("let-in"));

@@ -31,20 +31,43 @@ python3 -B "$release/play.py" --help ||
     fail "The staged app cannot start."
 mkdir -p -- "$state" || fail "Cannot prepare the SQLite directory."
 
-set -- python3 -B "$release/play.py" --host 0.0.0.0 --port 8080 --db "$state/visits.sqlite3"
-with_env=false
-for name in MARI_PUBLIC_ORIGIN MARI_GATEWAY MARI_MODEL MARI_REASONING MARI_DAILY_CALLS MARI_MAX_CONNECTIONS \
-            MARI_POSTS_PER_MINUTE MARI_DAILY_VISITS MARI_HOUSE_COOLDOWN_SECONDS MARI_DAILY_HOUSE_VISITS; do
-    if value=$(printenv "$name"); then
-        set -- "$name=$value" "$@"
-        with_env=true
-    fi
-done
-if "$with_env"; then
-    set -- env "$@"
-fi
+python3 -B - "$state" "$release" <<'PY' ||
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
 
-# Registration replaces the same named service. All releases share the same DB.
-sprite-env service register http --port 8080 --protocol http --restart always -- \
-    "$@" ||
+state, release = map(Path, sys.argv[1:])
+settings_path = state / "mari.env"
+names = (
+    "MARI_PUBLIC_ORIGIN", "MARI_GATEWAY", "MARI_MODEL", "MARI_REASONING",
+    "MARI_DAILY_CALLS", "MARI_MAX_CONNECTIONS", "MARI_POSTS_PER_MINUTE",
+    "MARI_DAILY_VISITS", "MARI_HOUSE_COOLDOWN_SECONDS", "MARI_DAILY_HOUSE_VISITS",
+)
+try:
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+except FileNotFoundError:
+    saved = {}
+settings = {name: os.environ[name] if name in os.environ else saved[name]
+            for name in names if name in os.environ or name in saved}
+
+command = ["python3", "-B", str(release / "play.py"), "--host", "0.0.0.0",
+           "--port", "8080", "--db", str(state / "visits.sqlite3")]
+if settings:
+    command = ["env", *(f"{name}={value}" for name, value in settings.items()), *command]
+subprocess.run(["sprite-env", "service", "register", "http", "--port", "8080",
+                "--protocol", "http", "--restart", "always", "--", *command], check=True)
+
+output = NamedTemporaryFile(mode="w", encoding="utf-8", dir=state, delete=False)
+temporary = Path(output.name)
+try:
+    with output:
+        json.dump(settings, output)
+        output.write("\n")
+    temporary.replace(settings_path)
+finally:
+    temporary.unlink(missing_ok=True)
+PY
     fail "Service registration failed. Check the Sprite service status."

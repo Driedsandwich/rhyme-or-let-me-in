@@ -204,8 +204,11 @@ class HouseTests(unittest.TestCase):
 
     def test_house_caps_posts_across_callers(self):
         self.first.post_limit = 1
+        turn = {"visit_id": "1", "round": 1, "verse": ["Mind the floor", "Open the door"],
+                "must_rhyme_with": "door", "used_lines": [], "last_reason": None}
         self.assertEqual(self.request(self.first.server_port, "POST", "/door", {})[0], 400)
-        status, headers, _ = self.request(self.first.server_port, "POST", "/door", {})
+        self.assertEqual(self.request(self.first.server_port, "POST", "/door", turn)[0], 200)
+        status, headers, _ = self.request(self.first.server_port, "POST", "/door", turn)
         self.assertEqual(status, 429)
         self.assertGreater(int(headers["Retry-After"]), 0)
 

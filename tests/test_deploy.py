@@ -193,6 +193,9 @@ class InstallTests(unittest.TestCase):
             bin_dir = root / "bin"
             bin_dir.mkdir()
             self.add_fake(bin_dir / "python3", """                printf 'fake-secret-from-python\n' >&2
+                if [ "$2" = "-" ]; then
+                    exec "$TEST_PYTHON" "$@"
+                fi
                 if [ "$1" = "-B" ] && [ "${3:-}" = "--help" ]; then
                     printf 'usage: play.py [--host HOST]\n'
                 fi
@@ -205,7 +208,8 @@ class InstallTests(unittest.TestCase):
             """)
             home = root / "home"
             home.mkdir()
-            env = dict(os.environ, HOME=str(home), PATH=f"{bin_dir}:{os.environ['PATH']}")
+            env = dict(os.environ, HOME=str(home), PATH=f"{bin_dir}:{os.environ['PATH']}",
+                       TEST_PYTHON=sys.executable)
             state = home / "rhyme" / "state" / "visits.sqlite3"
             for index in range(2):
                 result = subprocess.run(["sh", str(installer)], env=env, cwd=root,
@@ -222,6 +226,50 @@ class InstallTests(unittest.TestCase):
                     state.write_bytes(b"existing database")
                 self.assertEqual(state.read_bytes(), b"existing database")
             self.assertEqual((home / "calls").read_text().splitlines(), ["register", "register"])
+
+    def test_install_reuses_private_settings_across_releases_and_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            self.add_fake(bin_dir / "sprite-env", """\
+                printf '%s\\0' "$@" > "$HOME/http.args"
+            """)
+            home = root / "home"
+            releases = [root / name for name in ("old release", "new release")]
+            for release in releases:
+                for relative in ("play.py", "mari/__init__.py", "static/index.html", "data/bank.json",
+                                 "data/cmudict.dict", "deploy/install.sh"):
+                    target = release / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(INSTALL.read_bytes() if relative == "deploy/install.sh" else b"")
+            base = {"HOME": str(home), "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+            marker = root / "executed"
+            value = f"""a "quoted" model 'name' $(touch '{marker}')\n  """
+            settings = home / "rhyme" / "state" / "mari.env"
+
+            def install(release, **overrides):
+                result = subprocess.run(["sh", str(release / "deploy/install.sh")],
+                                        env={**base, **overrides}, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = (home / "http.args").read_bytes().decode().split("\0")
+                self.assertIn(str(release / "play.py"), args)
+                self.assertFalse(marker.exists())
+                return args
+
+            args = install(releases[1], MARI_MODEL=value, MARI_REASONING="none",
+                           MARI_API_KEY="secret")
+            self.assertIn(f"MARI_MODEL={value}", args)
+            self.assertTrue(settings.is_file())
+            self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(settings.read_text()),
+                             {"MARI_MODEL": value, "MARI_REASONING": "none"})
+            args = install(releases[0], MARI_REASONING="")
+            self.assertIn(f"MARI_MODEL={value}", args)
+            self.assertIn("MARI_REASONING=", args)
+            args = install(releases[1])
+            self.assertIn(f"MARI_MODEL={value}", args)
+            self.assertIn("MARI_REASONING=", args)
 
     @staticmethod
     def add_fake(path, body):
