@@ -20,7 +20,7 @@ import time
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from mari import brain, match, rhyme
+from mari import brain, match, mcp, rhyme
 
 
 ROOT = Path(__file__).resolve().parent
@@ -419,7 +419,7 @@ class PlayServer(ThreadingHTTPServer):
         if keep_words and host != LOCAL_HOST:
             raise ValueError("--keep-words requires --host 127.0.0.1.")
         self.public = host != LOCAL_HOST
-        self.public_origin = os.environ.get("MARI_PUBLIC_ORIGIN") or None
+        self.public_origin = os.environ.get("MARI_PUBLIC_ORIGIN", "").strip().rstrip("/") or None
         self.post_limit = env_limit("MARI_POSTS_PER_MINUTE", 240)
         self.posts = deque()
         self.posts_lock = Lock()
@@ -498,6 +498,9 @@ class PlayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.dispatch()
 
+    def do_DELETE(self):
+        self.dispatch()
+
     def send_error(self, code, message=None, explain=None):
         self.respond_json(code, {"error": {"code": "http_error",
                                            "message": "Open the door or use a supported API route."}})
@@ -510,6 +513,10 @@ class PlayHandler(BaseHTTPRequestHandler):
                 if self.server.public_origin and origins and origins != [self.server.public_origin]:
                     raise ApiError(403, "local_only", "Open the app to play.")
             path = unquote(urlsplit(self.path).path, errors="strict")
+            if path in {"/mcp", "/llms.txt"}:
+                return mcp.serve(self, path, ApiError)
+            if self.command == "DELETE":
+                return self.send_error(501)
             if path.startswith("/api/") or path == "/healthz":
                 if (not self.server.public_origin and path.startswith("/api/")
                         and self.headers.get("Sec-Fetch-Site") == "cross-site"):

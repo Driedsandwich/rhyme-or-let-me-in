@@ -46,6 +46,8 @@ body[data-scene="inside"] .door-leaf:last-child { transform: translateX(103%) ro
   padding: 18px clamp(18px, 4vw, 54px) 12px;
 }
 
+.agent-link { display: block; margin-top: 8px; color: inherit; text-align: center; font-size: .8rem; }
+
 .masthead {
   position: relative;
   display: flex;

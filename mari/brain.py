@@ -16,6 +16,7 @@ from .match import Verse
 BLOCKED = frozenset({"asshole", "bitch", "cunt", "dick", "fuck", "fucking", "shit"})
 TIME_LIMIT = 9
 REPLY_LIMIT = 64 * 1024
+TOKEN_LIMIT = 1200
 GATEWAY = re.compile(r"http://sprite\.internal(/v1/gateway/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+)/?")
 QUOTES = str.maketrans("‘’“”", "''\"\"")
 LINE = re.compile(r"""[A-Za-z0-9 .,!?;:'"()-]{12,62}""")
@@ -122,6 +123,9 @@ class Brain:
         if gateway and model and {".", ".."}.isdisjoint(gateway[1].split("/")):
             self.path = gateway[1] + "/chat/completions"
         self.model = model if self.path else None
+        # Some models think past the deadline unless told not to.
+        reasoning = os.environ.get("MARI_REASONING", "").strip()
+        self.options = {"max_tokens": TOKEN_LIMIT, **({"reasoning_effort": reasoning} if reasoning else {})}
         self.workers = BoundedSemaphore(max_workers)
 
     @property
@@ -150,6 +154,7 @@ class Brain:
                     content = chat.complete({
                         "model": self.model,
                         "stream": False,
+                        **self.options,
                         "messages": [{"role": "system", "content": prompt},
                                      {"role": "user", "content": material}],
                     })

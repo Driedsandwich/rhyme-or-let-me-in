@@ -121,6 +121,15 @@ class GatewayTests(unittest.TestCase):
     def good(self, handler, number, request):
         self.reply(handler, json.dumps(self.verses(request)))
 
+    def test_reasoning_setting_is_sent_only_when_present(self):
+        for value in ("", "none"):
+            with patch.dict(os.environ, {"MARI_REASONING": value}):
+                self.start_app()
+                self.answer(self.new())
+            payload = self.gateway.calls[-1][2]
+            self.assertEqual(payload.get("reasoning_effort"), value or None)
+            self.assertEqual(payload["max_tokens"], 1200)
+
     def test_valid_response_uses_only_accepted_excuse_and_no_authorization(self):
         self.start_app()
         earlier = self.new()

@@ -33,7 +33,7 @@ mkdir -p -- "$state" || fail "Cannot prepare the SQLite directory."
 
 set -- python3 -B "$release/play.py" --host 0.0.0.0 --port 8080 --db "$state/visits.sqlite3"
 with_env=false
-for name in MARI_PUBLIC_ORIGIN MARI_GATEWAY MARI_MODEL MARI_DAILY_CALLS MARI_MAX_CONNECTIONS \
+for name in MARI_PUBLIC_ORIGIN MARI_GATEWAY MARI_MODEL MARI_REASONING MARI_DAILY_CALLS MARI_MAX_CONNECTIONS \
             MARI_POSTS_PER_MINUTE MARI_DAILY_VISITS; do
     if value=$(printenv "$name"); then
         set -- "$name=$value" "$@"

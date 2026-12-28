@@ -57,7 +57,7 @@ class PublicTests(unittest.TestCase):
         self.assertEqual(logs.getvalue(), "")
 
     def test_origin_is_exact_when_configured(self):
-        os.environ["MARI_PUBLIC_ORIGIN"] = "https://mari.example"
+        os.environ["MARI_PUBLIC_ORIGIN"] = "https://mari.example/"
         self.start()
         for headers, expected in (
             ({"Origin": "null"}, 403), ({"Origin": "https://mari.example.evil"}, 403),

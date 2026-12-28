@@ -113,7 +113,8 @@ Set `MARI_PUBLIC_ORIGIN` to the public URL's scheme and host with no path or
 trailing slash. Browser POSTs carrying an `Origin` must match that value.
 When a Sprite connector is available, export `MARI_GATEWAY` with its
 `http://sprite.internal/v1/gateway/…` base and `MARI_MODEL` with the model
-name. The app starts with the songbook when either setting is absent. The
+name. Set `MARI_REASONING` to `none` for a model that otherwise thinks past the
+nine-second limit. The app starts with the songbook when either setting is absent. The
 connector supplies the model credential. The installer passes the exported
 settings to the registered command, including on release changes and rollbacks.
 
