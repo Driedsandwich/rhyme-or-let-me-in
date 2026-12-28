@@ -143,7 +143,7 @@ function render(current, animate = false) {
   byId("outcome").hidden = !over;
   byId("horse").setAttribute("aria-hidden", String(over && current.outcome !== "came_in"));
   byId("round").textContent = `${current.answers.length} of 3 bolted`;
-  byId("stumbles").textContent = current.stumbled ? "No misses left" : "1 miss left";
+  byId("stumbles").textContent = current.stumbled ? "1 of 2 misses" : "0 of 2 misses";
   bolts.forEach((bolt, index) => {
     const closed = index < current.answers.length;
     bolt.classList.toggle("is-set", closed);

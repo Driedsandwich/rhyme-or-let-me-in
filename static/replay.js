@@ -129,7 +129,7 @@
   function renderProgress({accepted, missed}, ended) {
     const progress = `${accepted} of 3 bolted`;
     byId("round").textContent = progress;
-    const misses = missed ? "No misses left" : "1 miss left";
+    const misses = missed ? "1 of 2 misses" : "0 of 2 misses";
     setText("stumbles", ended ? "" : misses);
     bolts.forEach((bolt, boltIndex) => {
       const closed = boltIndex < accepted;
