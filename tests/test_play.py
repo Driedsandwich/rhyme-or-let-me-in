@@ -262,7 +262,7 @@ class BankTests(unittest.TestCase):
             self.assertTrue(ornament["name"].strip())
             self.assertTrue(ornament["story"].strip())
             self.assertNotIn("\n", ornament["story"])
-            asset = ROOT / "static" / "themes" / "knit" / "ornaments" / (ornament["id"] + ".webp")
+            asset = ROOT / "static" / "themes" / "bargain" / "ornaments" / (ornament["id"] + ".webp")
             self.assertLessEqual(asset.stat().st_size, 400_000)
 
 
