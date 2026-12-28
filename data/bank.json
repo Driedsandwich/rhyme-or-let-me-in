@@ -29,7 +29,7 @@
       "The left one is yours. Let me in from the cold!"
     ],
     [
-      "My bells woke a mouse, and he knocked on the wall.",
+      "My tinsel woke a mouse, and he knocked on the wall.",
       "Now let me come in and I'll tiptoe the hall!"
     ],
     [
@@ -37,7 +37,7 @@
       "Unbolt me and show me what jam you can spare!"
     ],
     [
-      "My bells are rehearsing a waltz with the breeze,",
+      "My baubles are rehearsing a waltz with the breeze,",
       "I'll call off the dance for a sliver of cheese!"
     ],
     [
@@ -45,7 +45,7 @@
       "Come fill it with buns. Let's start with a stack!"
     ],
     [
-      "I jingled the snow off the roof of your shed.",
+      "I rattled the snow off the roof of your shed.",
       "Now open the door and go butter me bread!"
     ],
     [
@@ -283,13 +283,13 @@
   },
   "farewells": {
     "turned_away": [
-      "Three bolts! I'll take my bells elsewhere.",
+      "Three bolts! I'll take my tinsel elsewhere.",
       "I know when I'm out-sung. Mind the crumbs for me!",
       "Fine! But I'm telling the moon you won.",
       "That door has better lines than most of my friends.",
       "I'll practice on a snowman. They rarely talk back.",
       "You've saved the cakes. What a rigorous household.",
-      "A bow, a jingle, and an extremely graceful exit.",
+      "A bow, a rattle, and an extremely graceful exit.",
       "You win this doorstep. I shall trot off in a huff of glitter."
     ],
     "came_in": [
@@ -392,7 +392,7 @@
     {
       "id": "red-bell",
       "name": "Red Jingle Bell",
-      "story": "Added so the other bells wouldn't have to jingle alone."
+      "story": "Added so the quiet baubles would have some company."
     }
   ]
 }
