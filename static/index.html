@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/layout.css">
   <link rel="stylesheet" href="/static/themes/bargain/theme.css">
   <script src="/static/play.js" defer></script>
+  <script src="/static/house-visits.js" defer></script>
 </head>
 <body data-scene="arriving">
   <div class="door" aria-hidden="true">
@@ -104,6 +105,24 @@
         <p id="erasure-note">Your lines are erased when the visit ends.</p>
         <p id="model-note" hidden>An AI model reads your last excuse to write her next verse.</p>
       </footer>
+      <section class="night-visits" id="night-visits" aria-labelledby="night-title" hidden>
+        <h2 id="night-title">Send her next door</h2>
+        <form id="night-form">
+          <label class="sr-only" for="night-house">Choose a house</label>
+          <select id="night-house" aria-describedby="night-intro"></select>
+          <button class="button" id="night-send" type="submit">Send Mari</button>
+        </form>
+        <p id="night-intro"></p>
+        <p id="night-feedback" role="status"></p>
+        <div id="night-visit" hidden>
+          <h3 id="night-destination"></h3>
+          <ol class="night-lines" id="night-lines" role="log" aria-labelledby="night-destination" tabindex="0"></ol>
+        </div>
+        <details id="night-history" hidden>
+          <summary>Recent night visits</summary>
+          <ul id="night-history-list"></ul>
+        </details>
+      </section>
     </main>
     <a class="agent-link" href="/llms.txt">Playing as an AI? Read /llms.txt</a>
   </div>

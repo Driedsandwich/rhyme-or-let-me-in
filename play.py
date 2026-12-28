@@ -9,18 +9,19 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BufferedReader, RawIOBase
 import json
+import logging
 import math
 import mimetypes
 import os
 from pathlib import Path
 import re
 import sqlite3
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Lock, Thread
 import time
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from mari import brain, match, mcp, rhyme
+from mari import brain, door, match, mcp, rhyme
 
 
 ROOT = Path(__file__).resolve().parent
@@ -31,6 +32,9 @@ LOCAL_HOST = "127.0.0.1"
 PEER_HEADERS = ("CF-Connecting-IP", "Client-IP", "Fly-Client-IP", "Forwarded",
                 "True-Client-IP", "X-Client-IP", "X-Forwarded-For", "X-Real-IP")
 VISIT_ROUTE = re.compile(r"/api/visits/([^/]+)(?:/(answer|let-in|hint))?")
+HOUSE_VISIT_ROUTE = re.compile(r"/api/house-visits/([0-9]+)")
+HOUSE_VISITS = "/api/house-visits"
+HOUSE_VISIT_TIMEOUT = 600
 SUBMISSIONS = {"answer", "stumble", "stopped"}
 
 
@@ -104,6 +108,31 @@ class VisitStore:
                 )
             """)
             db.execute("INSERT OR IGNORE INTO brain_stats (id) VALUES (1)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS house_visits (
+                    id INTEGER PRIMARY KEY,
+                    house_id TEXT NOT NULL,
+                    house_name TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    started_at REAL NOT NULL,
+                    finished_at REAL,
+                    outcome TEXT,
+                    ornament TEXT,
+                    record TEXT NOT NULL
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS house_visits_day ON house_visits(day)")
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS house_visits_house ON house_visits(house_id, started_at)
+            """)
+            db.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS house_visits_active ON house_visits((1))
+                WHERE outcome IS NULL
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS house_visits_ornament_at ON house_visits(finished_at)
+                WHERE ornament IS NOT NULL
+            """)
             if not self.keep_words:
                 self.erase_ended_words(db)
 
@@ -145,8 +174,12 @@ class VisitStore:
 
     def recent_ornaments(self, db, limit):
         rows = db.execute("""
-            SELECT ornament FROM visits WHERE ornament IS NOT NULL
-            ORDER BY ornament_at DESC, rowid DESC LIMIT ?
+            SELECT ornament FROM (
+                SELECT ornament, ornament_at AS pinned_at, rowid AS visit_number, 0 AS night
+                FROM visits WHERE ornament IS NOT NULL
+                UNION ALL
+                SELECT ornament, finished_at, id, 1 FROM house_visits WHERE ornament IS NOT NULL
+            ) ORDER BY pinned_at DESC, night DESC, visit_number DESC LIMIT ?
         """, (limit,)).fetchall()
         return [self.ornaments[ornament] for ornament, in reversed(rows)]
 
@@ -156,7 +189,10 @@ class VisitStore:
             "SELECT lines_written, last_ok_at FROM brain_stats WHERE id = 1"
         ).fetchone()
         calls = db.execute("SELECT calls FROM daily_usage WHERE day = ?", (utc_day(),)).fetchone()
-        ornament_count = db.execute("SELECT COUNT(*) FROM visits WHERE ornament IS NOT NULL").fetchone()[0]
+        ornament_count = db.execute("""
+            SELECT (SELECT COUNT(*) FROM visits WHERE ornament IS NOT NULL) +
+                   (SELECT COUNT(*) FROM house_visits WHERE ornament IS NOT NULL)
+        """).fetchone()[0]
         horse = {
             "wins": counts.get("turned_away", 0),
             "losses": counts.get("came_in", 0),
@@ -256,13 +292,26 @@ class VisitStore:
             answered, events = self.judge_answer(current, record, body, now)
             if answered.state != "awaiting_verse":
                 return None
-            fallback, previous_lines = self.next_bank_verse(current, record)
+        return snapshot, answered, events, self.write_verse(answered, record)
+
+    def write_verse(self, answered, record):
+        """Write the verse that follows an accepted answer. Hold no database lock here."""
+        fallback, previous_lines = self.next_bank_verse(answered, record)
+        if not self.brain.configured:
+            return fallback
+        with self.read() as db:
             ornaments = [ornament["name"] for ornament in self.recent_ornaments(db, 4)]
-        verse = self.brain.write_verse(
+        return self.brain.write_verse(
             fallback.target, answered.round + 1, answered.answers[-1], ornaments,
             previous_lines, self.lexicon, self.reserve_call,
-        )
-        return snapshot, answered, events, verse or fallback
+        ) or fallback
+
+    @staticmethod
+    def count_model_verse(db):
+        db.execute("""
+            UPDATE brain_stats SET lines_written = lines_written + 1, last_ok_at = ?
+            WHERE id = 1
+        """, (datetime.now(UTC).isoformat(),))
 
     def read_or_act(self, visit_id, action=None, body=b""):
         prepared = None
@@ -279,10 +328,7 @@ class VisitStore:
                 current, followup = match.next_verse(answered, verse, self.lexicon, now)
                 events += followup
                 if verse.source == "model":
-                    db.execute("""
-                        UPDATE brain_stats SET lines_written = lines_written + 1, last_ok_at = ?
-                        WHERE id = 1
-                    """, (datetime.now(UTC).isoformat(),))
+                    self.count_model_verse(db)
                 conflict = False
             else:
                 if current.state != "over":
@@ -378,9 +424,158 @@ class VisitStore:
         }
 
 
-def json_body(body, keys, *, optional=frozenset(), allow_empty=False):
-    message = ("Send a JSON object with one line field."
-               if keys else "Send an empty body or an empty JSON object.")
+class HouseVisits:
+    summary_fields = "id, house_id, house_name, started_at, finished_at, outcome"
+
+    def __init__(self, store, roster_path):
+        self.store = store
+        self.houses = door.load_roster(roster_path)
+        self.cooldown = env_limit("MARI_HOUSE_COOLDOWN_SECONDS", 600)
+        self.daily_limit = env_limit("MARI_DAILY_HOUSE_VISITS", 40)
+        self.client = door.DoorClient()
+
+    def recover(self):
+        with self.store.write() as db:
+            for visit_id, encoded in db.execute("SELECT id, record FROM house_visits WHERE outcome IS NULL"):
+                self.end_unfinished(db, visit_id, json.loads(encoded), "interrupted")
+
+    def start(self, house_id):
+        house = self.houses.get(house_id) if isinstance(house_id, str) else None
+        if house is None:
+            raise ApiError(404, "house_not_found", "That house isn’t on Mari’s list.")
+        with self.store.write() as db:
+            now = datetime.now(UTC)
+            created_at = now.timestamp()
+            day = now.date().isoformat()
+            if db.execute("SELECT 1 FROM house_visits WHERE outcome IS NULL").fetchone():
+                raise ApiError(409, "house_visit_busy", "Mari is already at another door.")
+            last = db.execute("SELECT MAX(started_at) FROM house_visits WHERE house_id = ?",
+                              (house.id,)).fetchone()[0]
+            if last is not None and last + self.cooldown > created_at:
+                retry = math.ceil(last + self.cooldown - created_at)
+                raise ApiError(429, "house_cooldown", "Give that house a little peace.", retry)
+            count = db.execute("SELECT COUNT(*) FROM house_visits WHERE day = ?", (day,)).fetchone()[0]
+            if count >= self.daily_limit:
+                midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), UTC)
+                raise ApiError(429, "daily_house_visits", "Mari’s rounds are done for today.",
+                               math.ceil((midnight - now).total_seconds()))
+            visit_id = db.execute("""
+                INSERT INTO house_visits (house_id, house_name, day, started_at, record)
+                VALUES (?, ?, ?, ?, '{}')
+            """, (house.id, house.name, day, created_at)).lastrowid
+            record = {"start": visit_id - 1, "events": [], "reason": None}
+            verse = self.store.verses[record["start"] % len(self.store.verses)]
+            current, events = match.new(str(visit_id), house.name, verse, self.store.lexicon, created_at)
+            self.store.record_events(record, events)
+            self.save(db, visit_id, record)
+
+        try:
+            Thread(target=self.run, args=(house, current, record), daemon=True).start()
+        except RuntimeError:
+            with self.store.write() as db:
+                self.end_unfinished(db, visit_id, record, "interrupted")
+        return {"id": visit_id}
+
+    @staticmethod
+    def summary(row):
+        visit_id, house_id, house_name, started_at, finished_at, outcome = row
+        return {"id": visit_id, "house": {"id": house_id, "name": house_name},
+                "started_at": started_at, "finished_at": finished_at, "outcome": outcome}
+
+    def recent(self):
+        with self.store.read() as db:
+            rows = db.execute(f"SELECT {self.summary_fields} FROM house_visits ORDER BY id DESC LIMIT 10")
+            return {"houses": [house.listing() for house in self.houses.values()],
+                    "visits": [self.summary(row) for row in rows]}
+
+    def detail(self, visit_id):
+        with self.store.read() as db:
+            row = db.execute(f"""
+                SELECT {self.summary_fields}, record, ornament FROM house_visits WHERE id = ?
+            """, (visit_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "house_visit_not_found", "That knock isn’t in Mari’s book.")
+        record = json.loads(row[-2])
+        return {**self.summary(row[:-2]), "events": record["events"], "reason": record["reason"],
+                "award": self.store.ornaments.get(row[-1])}
+
+    @staticmethod
+    def save(db, visit_id, record, outcome=None, ornament=None):
+        db.execute("""
+            UPDATE house_visits SET record = ?, outcome = ?, ornament = ?, finished_at = ?
+            WHERE id = ? AND outcome IS NULL
+        """, (json.dumps(record), outcome, ornament, time.time() if outcome else None, visit_id))
+
+    def end_unfinished(self, db, visit_id, record, outcome):
+        record["reason"] = outcome
+        events = record["events"]
+        events.append({"number": len(events) + 1, "kind": outcome, "round": events[-1]["round"],
+                       "text": None, "reason": outcome})
+        self.save(db, visit_id, record, outcome)
+
+    def run(self, house, current, record):
+        try:
+            self.visit(house, current, record)
+        except Exception:
+            logging.exception("House visit %s stopped unexpectedly", current.id)
+            with self.store.write() as db:
+                unfinished = db.execute("SELECT record FROM house_visits WHERE id = ? AND outcome IS NULL",
+                                       (current.id,)).fetchone()
+                if unfinished:
+                    self.end_unfinished(db, current.id, json.loads(unfinished[0]), "interrupted")
+
+    def visit(self, house, current, record):
+        deadline = time.monotonic() + HOUSE_VISIT_TIMEOUT
+        timeout = door.FIRST_KNOCK_TIMEOUT
+        last_reason = None
+        while current.state != "over":
+            reply = self.client.knock(house, {
+                "visit_id": current.id, "round": current.round,
+                "verse": [current.verse.line1, current.verse.line2],
+                "must_rhyme_with": current.verse.target,
+                "used_lines": current.answers, "last_reason": last_reason,
+            }, min(timeout, deadline - time.monotonic()))
+            timeout = door.LATER_KNOCK_TIMEOUT
+            now = time.time()
+            if reply is None:
+                with self.store.write() as db:
+                    self.end_unfinished(db, current.id, record, "no_answer")
+                return
+            if reply["action"] == "let_in":
+                current, events = match.let_in(current, now)
+                last_reason = None
+            else:
+                line = reply["line"]
+                current, events = match.answer(current, line, self.store.lexicon, brain.BLOCKED, now)
+                last_reason = events[0].reason or current.reason
+                # Keep printable, bounded replies even when the referee grants a free retry.
+                if last_reason == "unknown_word":
+                    events = (replace(events[0], text=line),)
+            self.store.record_events(record, events)
+            # This thread owns the visit, so the model can write before the database is locked.
+            verse = self.store.write_verse(current, record) if current.state == "awaiting_verse" else None
+            with self.store.write() as db:
+                if verse:
+                    current, events = match.next_verse(current, verse, self.store.lexicon, time.time())
+                    self.store.record_events(record, events)
+                    if verse.source == "model":
+                        self.store.count_model_verse(db)
+                elif current.state == "awaiting_ornament":
+                    count = db.execute("SELECT COUNT(*) FROM house_visits WHERE ornament IS NOT NULL").fetchone()[0]
+                    ornament = tuple(self.store.ornaments)[count % len(self.store.ornaments)]
+                    current, events = match.pin(current, ornament, now)
+                    self.store.record_events(record, events)
+                record["reason"] = current.reason
+                self.save(db, current.id, record, current.outcome, current.ornament)
+            if last_reason in {"too_long", "unknown_word"}:
+                # Free retries keep their game meaning, with a bounded pace for an automated house.
+                time.sleep(min(1, max(0, deadline - time.monotonic())))
+
+
+def json_body(body, keys, *, optional=frozenset(), allow_empty=False, message=None):
+    if message is None:
+        message = ("Send a JSON object with one line field."
+                   if keys else "Send an empty body or an empty JSON object.")
     if not body and allow_empty:
         return {}
     try:
@@ -412,21 +607,19 @@ class DeadlineReader(RawIOBase):
         return self.sock.recv_into(buffer)
 
 
-class PlayServer(ThreadingHTTPServer):
+class LimitedServer(ThreadingHTTPServer):
+    """Cap open connections and POSTs so one busy visitor cannot take the Sprite down."""
+
     request_queue_size = 64
 
-    def __init__(self, port, database, host=LOCAL_HOST, *, keep_words=False):
-        if keep_words and host != LOCAL_HOST:
-            raise ValueError("--keep-words requires --host 127.0.0.1.")
-        self.public = host != LOCAL_HOST
-        self.public_origin = os.environ.get("MARI_PUBLIC_ORIGIN", "").strip().rstrip("/") or None
+    def __init__(self, address, handler):
+        self.public = address[0] != LOCAL_HOST
         self.post_limit = env_limit("MARI_POSTS_PER_MINUTE", 240)
         self.posts = deque()
         self.posts_lock = Lock()
-        max_connections = env_limit("MARI_MAX_CONNECTIONS", 32, minimum=1)
-        self.connections = BoundedSemaphore(max_connections)
-        self.store = VisitStore(database, keep_words=keep_words, max_workers=max_connections)
-        super().__init__((host, port), PlayHandler)
+        self.max_connections = env_limit("MARI_MAX_CONNECTIONS", 32, minimum=1)
+        self.connections = BoundedSemaphore(self.max_connections)
+        super().__init__(address, handler)
 
     def process_request(self, request, client_address):
         if not self.connections.acquire(blocking=False):
@@ -470,6 +663,23 @@ class PlayServer(ThreadingHTTPServer):
                 retry_after = math.ceil(60 - (now - self.posts[0])) if self.posts else 60
                 raise ApiError(429, "post_limit", "Try again in a moment.", retry_after)
             self.posts.append(now)
+
+
+class PlayServer(LimitedServer):
+    def __init__(self, port, database, host=LOCAL_HOST, *, keep_words=False,
+                 roster_path=ROOT / "data" / "houses.json"):
+        if keep_words and host != LOCAL_HOST:
+            raise ValueError("--keep-words requires --host 127.0.0.1.")
+        self.public_origin = os.environ.get("MARI_PUBLIC_ORIGIN", "").strip().rstrip("/") or None
+        self.store = VisitStore(database, keep_words=keep_words,
+                                max_workers=env_limit("MARI_MAX_CONNECTIONS", 32, minimum=1))
+        self.house_visits = HouseVisits(self.store, roster_path)
+        super().__init__((host, port), PlayHandler)
+        try:
+            self.house_visits.recover()
+        except BaseException:
+            self.server_close()
+            raise
 
 
 class PlayHandler(BaseHTTPRequestHandler):
@@ -566,13 +776,22 @@ class PlayHandler(BaseHTTPRequestHandler):
             raise ApiError(405, "wrong_method", "Use GET to read the header names.")
         if path == "/api/horse" and method == "GET":
             return 200, store.read_horse()
+        if path == HOUSE_VISITS:
+            if method == "GET":
+                return 200, self.server.house_visits.recent()
+            if method == "POST":
+                data = json_body(self.read_body(), {"house"}, message="Send the id from Mari’s house list.")
+                return 202, self.server.house_visits.start(data["house"])
+        house_visit = HOUSE_VISIT_ROUTE.fullmatch(path)
+        if house_visit and method == "GET":
+            return 200, self.server.house_visits.detail(house_visit[1])
         if route:
             visit_id, action = route.groups()
             if action is None and method == "GET":
                 return 200, store.read_or_act(visit_id)
             if action is not None and method == "POST":
                 return 200, store.read_or_act(visit_id, action, self.read_body())
-        if route or path in {"/api/visits", "/api/horse", "/healthz"}:
+        if route or house_visit or path in {"/api/visits", "/api/horse", "/healthz", HOUSE_VISITS}:
             raise ApiError(405, "wrong_method", "Use GET to read or POST on the action route.")
         raise ApiError(404, "not_found", "Open the door or use a supported API route.")
 

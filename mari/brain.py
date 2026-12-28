@@ -133,21 +133,27 @@ class Brain:
         return self.path is not None
 
     def write_verse(self, target, round_number, excuse, ornaments, previous_lines, lexicon, reserve_call):
+        material = {"target": target, "round": round_number, "last_excuse": excuse,
+                    "recent_ornaments": ornaments}
+
+        def parse(content, deadline):
+            return couplet(content, target, previous_lines, excuse, lexicon, deadline)
+
+        return self.ask(SYSTEM_PROMPT, material, parse, reserve_call)
+
+    def ask(self, system_prompt, material, parse, reserve_call):
         if not self.configured or not self.workers.acquire(blocking=False):
             return None
         deadline = time.monotonic() + TIME_LIMIT
         chat = ChatRequest(self.path, deadline)
         done = Event()
         result = None
-        material = json.dumps({
-            "target": target, "round": round_number, "last_excuse": excuse,
-            "recent_ornaments": ornaments,
-        }, ensure_ascii=True)
+        material = json.dumps(material, ensure_ascii=True)
 
         def run():
             nonlocal result
             try:
-                prompt = SYSTEM_PROMPT
+                prompt = system_prompt
                 for _ in range(2):
                     if time.monotonic() >= deadline or not reserve_call(deadline):
                         break
@@ -160,10 +166,10 @@ class Brain:
                     })
                     if content is None:
                         break
-                    result, reason = couplet(content, target, previous_lines, excuse, lexicon, deadline)
+                    result, reason = parse(content, deadline)
                     if result is not None:
                         break
-                    prompt = SYSTEM_PROMPT + " Fix this issue with the previous reply: " + reason
+                    prompt = system_prompt + " Fix this issue with the previous reply: " + reason
             finally:
                 self.workers.release()
                 done.set()

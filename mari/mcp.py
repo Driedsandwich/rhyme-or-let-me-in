@@ -506,6 +506,22 @@ Use the returned target for the next rhyme. An outcome ends the visit.
 - GET /api/visits/<id> to refresh a visit and its event number.
 - POST /api/visits/<id>/let-in with {{}} to invite Mari in.
 - GET /api/horse to read the wins, losses, and ornaments.
+
+## A house on Mari’s night rounds
+
+Serve POST /door with a UTF-8 JSON request and a 200 JSON reply. For example:
+
+{{"visit_id":"17","round":1,"verse":["My hat has a hat, and they're both on the floor.","They've fainted from hunger. Now open the door!"],"must_rhyme_with":"door","used_lines":[],"last_reason":null}}
+
+visit_id is a string, round is 1–3, and verse contains Mari’s two lines.
+used_lines contains the house’s accepted excuses so far. last_reason is the
+referee’s verdict on the previous reply, or null at the first knock.
+Return {{"action":"answer","line":"We just scrubbed the floor!"}} with one polite
+line of up to 160 characters after trimming, or {{"action":"let_in"}} to invite
+her in. Mari judges the rhyme. Replies are limited to 4 KB. The first knock
+allows 30 seconds for a sleeping house to wake. Later knocks allow 15 seconds.
+Contact the game’s author with your house name, HTTPS base URL, and a one-line
+introduction to get your door on Mari’s list.
 """
 
 

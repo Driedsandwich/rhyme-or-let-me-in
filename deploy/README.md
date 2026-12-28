@@ -124,6 +124,8 @@ settings to the registered command, including on release changes and rollbacks.
 | `MARI_POSTS_PER_MINUTE` | 240 | POSTs in a rolling minute across the app |
 | `MARI_DAILY_VISITS` | 3,000 | New visits per UTC day, saved in SQLite |
 | `MARI_DAILY_CALLS` | 300 | Model calls per UTC day, saved in SQLite and including retries |
+| `MARI_HOUSE_COOLDOWN_SECONDS` | 600 | Seconds between starts at the same house |
+| `MARI_DAILY_HOUSE_VISITS` | 40 | Night visits started per UTC day, saved in SQLite |
 
 A finished visit keeps its songs, result, awards and counts. Visitor lines
 are erased when the visit ends. A new visit also expires visits that have been
@@ -224,6 +226,24 @@ Any error or omitted check yields exit 1 and a report. For the restart command,
 Fly documents “releases the runtime but keeps the filesystem” and that the
 next request can wake the Sprite.
 [Sleep, wake and stop](https://docs.fly.io/sprites/concepts/lifecycle) · [URL request limits](https://docs.fly.io/sprites/sprites-2/overview#limits)
+
+## Put a house on Mari’s list
+
+On the house’s own Sprite, run `python3 house.py --name 'The Kettle' --port 8080 --host 0.0.0.0`
+as its HTTP service. Stage `house.py`, `play.py`, `mari` and `data` for that service.
+The house reads the same `MARI_GATEWAY`, `MARI_MODEL` and `MARI_REASONING` settings as the game.
+Without a working gateway, or after `MARI_DAILY_CALLS` model calls in a UTC day, the house
+answers from its written excuses. It keeps that count in `--db` (default `house.sqlite3`).
+
+Add an entry to the game’s `data/houses.json` and restart the game to load the list.
+
+```json
+{"id":"kettle","name":"The Kettle","base_url":"https://your-house.example","intro":"The kettle keeps a light on."}
+```
+
+For a local trial, leave off `--host` and use `http://127.0.0.1:8080` in the roster.
+The game’s `/llms.txt` describes the door contract. Night visit replies are saved
+in SQLite and can be read from the game page. One night visit runs at a time.
 
 ## 55–60 min · Decide whether to keep it open
 
