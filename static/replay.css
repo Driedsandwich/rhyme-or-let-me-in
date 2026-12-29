@@ -106,7 +106,7 @@ body[data-playing="false"] :is(.fairy-lights i, .horse-bell, .horse-mouth),
 body[data-playing="false"]:not(.entering) .puppet { animation: none; }
 
 body[data-playing="false"]:not(.entering):not(.departing)
-  :is(.door-leaf, .shutter, .visitor, .bolt-art),
+  :is(.door-leaf, .shutter, .visitor, .bolt-pin),
 body[data-playing="false"]:not(.entering) .plate::after { transition: none; }
 
 @media (min-width: 731px) {

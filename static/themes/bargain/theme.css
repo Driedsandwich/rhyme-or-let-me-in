@@ -73,11 +73,12 @@ body[data-scene="inside"] .masthead h1 {
 .fairy-lights, .threshold { display: none; }
 
 .stage {
+  --portal-size: clamp(275px, min(49vw, calc(100svh - 284px)), 526px);
   gap: clamp(9px, 2.2vw, 32px);
   margin: 9px auto 4px;
 }
 .portal {
-  width: clamp(275px, min(49vw, calc(100svh - 284px)), 526px);
+  width: var(--portal-size);
   aspect-ratio: 1;
 }
 .portal-opening {
@@ -90,13 +91,38 @@ body[data-scene="inside"] .masthead h1 {
   filter: drop-shadow(0 7px 6px #02060bc4);
 }
 .visitor-space {
+  inset: 50% auto auto 0;
+  width: var(--portal-size);
+  max-width: 100%;
+  aspect-ratio: 1;
+  translate: 0 -50%;
   clip-path: polygon(-14% -16%, 114% -16%, 114% 66%, 97% 77%, 83% 90%, 66% 97%, 50% 101%, 34% 97%, 17% 90%, 3% 77%, -14% 66%);
 }
 .visitor { top: -3%; width: 94%; aspect-ratio: 1; }
 body[data-scene="waiting"].horse-nearer .visitor { transform: translateY(1.5%) scale(1.06); }
-body[data-scene="inside"] .visitor { width: 80%; aspect-ratio: 1; }
-body[data-scene="inside"] .portal::before {
-  background: radial-gradient(ellipse, #030911bf 10%, #03091182 43%, transparent 72%);
+body[data-scene="inside"] .visitor-space {
+  grid-area: treats;
+  inset: 0;
+  width: auto;
+  aspect-ratio: auto;
+  translate: none;
+  clip-path: none;
+}
+/* The muzzle sits about a tenth of the way across the sprite. Anchor it to the plate's right rim. */
+body[data-scene="inside"] .visitor {
+  inset: auto auto 78px calc(50% + min(36%, 63px));
+  width: auto;
+  height: 83%;
+  translate: -9% 0;
+  transition: none;
+}
+body[data-scene="inside"] .visitor::before {
+  content: "";
+  position: absolute;
+  inset: auto 4% -7% 12%;
+  height: 15%;
+  background: radial-gradient(ellipse, #030911c7 7%, #0309116b 43%, transparent 72%);
+  transform: skewX(-23deg);
 }
 body[data-scene="waiting"] .puppet { animation-name: bargain-sway; }
 @keyframes bargain-sway {
@@ -105,10 +131,14 @@ body[data-scene="waiting"] .puppet { animation-name: bargain-sway; }
   75% { rotate: 1.25deg; }
 }
 
-.horse-art, .horse-mouth, .horse-bell,
+.horse-mouth, .horse-bell, .horse-cyan,
 .horse-brows::before, .horse-brows::after {
   background: var(--art-horse) center / 100% 100% no-repeat;
 }
+.horse-sprite { display: block; width: 100%; height: 100%; }
+.horse-inside,
+body[data-scene="inside"] :is(.horse-door, .horse-mouth, .horse-bell, .horse-cyan, .horse-brows) { display: none; }
+body[data-scene="inside"] .horse-inside { display: block; }
 
 /* Percentages track the square mari.webp sprite at every display size. */
 .puppet {
@@ -123,7 +153,7 @@ body[data-scene="waiting"] .puppet { animation-name: bargain-sway; }
     73.1% 63.6%, 70.8% 62.2%, 69.7% 60.3%, 69.6% 57.9%, 70.3% 55.8%, 71.8% 54%, 73.9% 53%;
 }
 /* Cut out the moving parts so a second jaw or bauble never shows through. */
-.horse-art {
+.horse-door {
   clip-path: polygon(evenodd, -1% -1%, 101% -1%, 101% 101%, -1% 101%, -1% -1%,
     var(--jaw), 39.6% 81%, -1% -1%,
     var(--left-bauble), 21.5% 48.3%, -1% -1%,
@@ -132,6 +162,12 @@ body[data-scene="waiting"] .puppet { animation-name: bargain-sway; }
 .horse-mouth { clip-path: polygon(var(--jaw)); transform-origin: 50% 81%; }
 .bell-left { clip-path: polygon(var(--left-bauble)); transform-origin: 22.4% 48.6%; }
 .bell-right { clip-path: polygon(var(--right-bauble)); transform-origin: 74.9% 50.3%; }
+.horse-cyan {
+  clip-path: polygon(var(--right-bauble));
+  transform-origin: 75% 58%;
+  transform: translate(-1%, 17%) scale(1.14);
+  filter: hue-rotate(103deg) saturate(.85) brightness(.89);
+}
 body[data-scene="waiting"] .horse-bell { animation-name: bauble-swing; }
 [data-reaction="laugh"] .horse-mouth { animation: jaw-chatter 820ms ease-in-out; }
 @keyframes bauble-swing {
@@ -179,22 +215,47 @@ body[data-scene="waiting"] .horse-bell { animation-name: bauble-swing; }
 }
 
 .progress { width: min(100%, 185px); gap: 8px; padding: 0; rotate: 0deg; }
+.progress-counts { display: grid; justify-items: center; gap: inherit; }
 .progress h2, .stumbles {
   background: #101d2a;
   border: 1px solid #536779;
   border-radius: 5px;
   box-shadow: 0 3px 5px var(--shadow);
 }
-.progress h2 { grid-row: 2; padding: 5px 10px; font-size: .91rem; line-height: 1.2; font-weight: 750; }
+.progress h2 { padding: 5px 10px; font-size: .91rem; line-height: 1.2; font-weight: 750; }
 .stumbles { color: var(--soft-ink); font-size: .75rem; }
 .bolts { gap: 5px; }
 .bolt { min-height: 54px; }
 .bolt-art {
   width: 84%;
-  height: 48px;
-  background: var(--art-bolt) center / contain no-repeat;
+  max-width: 150px;
+  aspect-ratio: 500 / 160;
+  position: relative;
   filter: brightness(.95);
 }
+.bolt-art::before, .bolt-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--art-bolt) center / 100% 100% no-repeat;
+}
+.bolt-art::before { z-index: 1; clip-path: inset(0 24% 0 0); }
+/* Reuse the iron keeper from the bolt art, with room for the pin to slide into it. */
+.bolt-art::after {
+  z-index: 2;
+  clip-path: polygon(79.7% 16%, 87% 16%, 87% 82%, 79.7% 82%);
+  transform: translateX(11%);
+}
+.bolt-pin {
+  position: absolute;
+  inset: 35.5% 0 36% 70%;
+  background: linear-gradient(#3b4a57, #7d929f 21%, #556778 36%, #293644 67%, #111a22);
+  border-radius: 0 50% 50% 0 / 0 45% 45% 0;
+  box-shadow: inset 0 0 1px 1px #151d26;
+  transform: translateX(-78%);
+  transition: transform 240ms ease-out;
+}
+.bolt.is-set .bolt-pin { transform: none; }
 .bolt.is-set .bolt-art { filter: brightness(1.47); }
 
 .treats { width: min(100%, 173px); margin-block-end: 15px; }
@@ -210,9 +271,18 @@ body[data-scene="waiting"] .horse-bell { animation-name: bauble-swing; }
 .plate { filter: drop-shadow(0 5px 4px #030810bd); }
 .plate::before { background: var(--art-cakes) center bottom / contain no-repeat; }
 .plate::after { background: var(--art-empty) center bottom / contain no-repeat; }
+body[data-scene="inside"][data-empty="true"] .treats::after {
+  content: "";
+  position: absolute;
+  right: 5%;
+  bottom: calc(1em + 16% + 14px);
+  width: 44%;
+  height: 12%;
+  background: radial-gradient(ellipse at 65% 55%, #080d16a3, #080d1638 44%, transparent 70%);
+  pointer-events: none;
+}
 .crumbs i { background: #e4c39c; border-radius: 40% 55% 35% 58%; box-shadow: 0 0 0 1px #403326; }
 
-.card,
 body[data-playing] :is(.replay-notice, .replay-controls) {
   background: var(--iron);
   border: 1px solid #8399ad;
@@ -220,14 +290,30 @@ body[data-playing] :is(.replay-notice, .replay-controls) {
   box-shadow: var(--bevel);
 }
 .card {
+  --cut-corners: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px),
+    calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
+  border: 1px solid transparent;
+  filter: drop-shadow(0 5px 6px var(--shadow));
+  width: min(100%, 944px);
+  padding: 15px clamp(22px, 3.3vw, 43px) 10px;
+}
+.card::before, .card::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  clip-path: var(--cut-corners);
+}
+.card::before { inset: -1px; background: #8399ad; }
+.card::after {
+  inset: 0;
   background:
     var(--rivet) 8px 8px / 13px 13px no-repeat,
     var(--rivet) calc(100% - 8px) 8px / 13px 13px no-repeat,
     var(--rivet) 8px calc(100% - 8px) / 13px 13px no-repeat,
     var(--rivet) calc(100% - 8px) calc(100% - 8px) / 13px 13px no-repeat,
     var(--iron);
-  width: min(100%, 944px);
-  padding: 15px clamp(22px, 3.3vw, 43px) 10px;
+  box-shadow: var(--bevel);
 }
 .verse {
   font: 700 clamp(1.17rem, 2.36vw, 1.89rem)/1.14 var(--serif);
@@ -339,8 +425,9 @@ body[data-playing] :is(.replay-notice, .replay-controls) {
 body[data-playing] :is(.replay-notice, .replay-controls) { padding-inline: 25px; }
 body[data-playing] .masthead::before { background: none; }
 body[data-playing] .replay-controls { margin-top: 16px; }
-body[data-playing] .stage { margin-top: 10px; }
-body[data-playing] .portal { width: clamp(270px, min(35vw, calc(100svh - 345px)), 405px); }
+body[data-playing] .stage { --portal-size: clamp(270px, min(35vw, calc(100svh - 345px)), 405px); margin-top: 10px; }
+body[data-playing] .portal { width: var(--portal-size); }
+body[data-playing] #ornament-count { display: none; }
 body[data-playing] .replay-controls .button[aria-disabled="true"] { box-shadow: inset 0 0 0 1px #475c70; }
 
 .trinket, .award-art { background: var(--ornament) center / contain no-repeat; }
@@ -350,6 +437,14 @@ body[data-playing] .replay-controls .button[aria-disabled="true"] { box-shadow: 
   clip-path: polygon(evenodd, -16% -10%, 116% -10%, 116% 114%, -16% 114%, -16% -10%,
     29% 28%, 71% 28%, 73% 47%, 67% 58%, 64% 77%, 60% 100%, 40% 100%,
     36% 77%, 33% 58%, 27% 47%, 29% 28%, -16% -10%);
+}
+body[data-scene="inside"] .ornaments { clip-path: none; }
+body[data-scene="inside"] .trinket { scale: 1; }
+body[data-scene="inside"] .trinket.fresh { animation-name: pin-inside; }
+@keyframes pin-inside {
+  from { opacity: 0; transform: scale(.82); }
+  60% { opacity: 1; transform: scale(1.06); }
+  to { opacity: 1; transform: none; }
 }
 [data-ornament="pink-bow"] { --ornament: url("ornaments/pink-bow.webp"); }
 [data-ornament="lime-tassel"] { --ornament: url("ornaments/lime-tassel.webp"); }
@@ -391,13 +486,15 @@ body[data-playing] .replay-controls .button[aria-disabled="true"] { box-shadow: 
   .masthead h1 { font-size: clamp(1.19rem, 4.8vw, 1.65rem); }
   .scene-status { padding: 4px 6px; font-size: .68rem; }
   .stage { gap: 0; margin: 9px auto 8px; }
-  .portal, body[data-playing] .portal { width: min(100%, 380px); }
+  .stage, body[data-playing] .stage { --portal-size: min(100%, 380px); }
+  body[data-scene="inside"] .visitor { bottom: 42px; height: 83%; }
+  body[data-scene="inside"][data-empty="true"] .treats::after { bottom: calc(1em + 16% + 8px); }
   .progress { gap: 4px; }
   .progress h2 { padding: 3px; font-size: .68rem; }
   .stumbles { font-size: .61rem; }
   .bolts { gap: 3px; }
   .bolt { min-height: 29px; }
-  .bolt-art { height: 27px; }
+  .bolt-art { max-width: 84px; }
   .treats { margin-block-end: 3px; }
   .treats::before { inset: auto 0 14px; height: 8px; }
   .treats figcaption { font-size: .61rem; line-height: 1.12; text-align: center; }
@@ -407,8 +504,31 @@ body[data-playing] .replay-controls .button[aria-disabled="true"] { box-shadow: 
   body[data-playing] :is(.replay-notice, .replay-controls) { padding-inline: 13px; }
 }
 
+@media (max-width: 480px) {
+  .stage {
+    grid-template-areas: "treats portal progress" "counts counts counts";
+    row-gap: 6px;
+  }
+  .progress { display: contents; }
+  .bolts {
+    grid-area: progress;
+    align-self: center;
+    z-index: 5;
+    translate: 0 -53%;
+  }
+  .progress-counts {
+    grid-area: counts;
+    justify-content: center;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .progress-counts > * { white-space: nowrap; }
+  body[data-playing] #ornament-count { display: block; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .horse-art { clip-path: none; }
+  .horse-door { clip-path: none; }
   .horse-mouth, .horse-bell, .horse-brows { display: none; }
 }
 

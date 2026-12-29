@@ -17,14 +17,6 @@ let knockTimer;
 let plateTimer;
 const cakeBiteTime = 1100;
 
-// Hooks down the mane and cape, clear of the eyes, nostrils and teeth.
-const ornamentHooks = [
-  [75, 26], [22, 38], [77, 40], [27, 23],
-  [17, 49], [71, 17], [76, 59], [24, 57],
-  [38, 15], [87, 32], [16, 30], [66, 62],
-  [84, 49], [31, 62], [87, 56], [16, 58]
-];
-
 async function request(path, method = "GET", data) {
   const options = {method};
   if (data !== undefined) {
@@ -112,46 +104,29 @@ function renderRhymeHelp(current) {
 }
 
 let shownOrnaments = 0;
+let shownOrnamentIds = [];
 
-function renderHorse(horse, entering = false, award) {
+function renderHorse(horse, inside = door.dataset.scene === "inside", entering = false, award) {
   const count = horse.ornament_count;
   // Replies can arrive out of order, and the horse never loses an ornament.
-  if (count < shownOrnaments) return;
-  shownOrnaments = count;
-  byId("ornament-count").textContent = `${count} ${count === 1 ? "ornament" : "ornaments"}`;
+  if (count >= shownOrnaments) {
+    shownOrnaments = count;
+    shownOrnamentIds = horse.ornaments.map((ornament) => ornament.id);
+    byId("ornament-count").textContent = `${count} ${count === 1 ? "ornament" : "ornaments"}`;
+  }
   const container = byId("ornaments");
-  const currentIds = horse.ornaments.map((ornament) => ornament.id);
-  if (container.dataset.ids === currentIds.join()) return;
-  container.dataset.ids = currentIds.join();
-  const hooks = new Map();
-  const pieces = currentIds.map((id, index) => {
-    if (!hooks.has(id)) hooks.set(id, {slot: hooks.size, copies: 0});
-    const hook = hooks.get(id);
-    const [x, y] = ornamentHooks[hook.slot % ornamentHooks.length];
-    const copy = hook.copies++;
-    const offset = Math.min(4, copy * 2.2);
-    const direction = copy % 2 ? 1 : -1;
-    const size = Math.max(.55, 1 - copy * .13);
-    const piece = document.createElement("span");
-    piece.className = "trinket";
-    piece.dataset.ornament = id;
-    piece.style.left = `${x + direction * offset}%`;
-    piece.style.top = `${y + offset * .55}%`;
-    piece.style.width = `${13 * size}%`;
-    piece.style.height = `${8.7 * size}%`;
-    piece.style.rotate = `${(x < 50 ? -13 : 15) + direction * offset * 5}deg`;
-    if (entering && index === currentIds.lastIndexOf(award.id)) {
-      piece.classList.add("fresh");
-    }
-    return piece;
-  });
-  container.replaceChildren(...pieces);
+  const signature = JSON.stringify([shownOrnamentIds, inside]);
+  if (container.dataset.ids === signature) return;
+  container.dataset.ids = signature;
+  const freshIndex = entering && award ? shownOrnamentIds.lastIndexOf(award.id) : -1;
+  paintTrinkets(container, shownOrnamentIds, inside, freshIndex);
 }
 
 function render(current, animate = false) {
   visit = current;
   const over = current.state === "over";
-  const entering = animate && !reducedMotion.matches && current.outcome === "came_in";
+  const inside = current.outcome === "came_in";
+  const entering = animate && !reducedMotion.matches && inside;
   byId("challenge").hidden = over;
   byId("outcome").hidden = !over;
   byId("horse").setAttribute("aria-hidden", String(over && current.outcome !== "came_in"));
@@ -166,7 +141,7 @@ function render(current, animate = false) {
   byId("erasure-note").hidden = current.horse.keep_words === true;
   byId("model-note").hidden = !current.horse.brain.configured;
   door.classList.toggle("horse-nearer", current.events.some((event) => event.kind === "stumble"));
-  renderHorse(current.horse, entering, current.award);
+  renderHorse(current.horse, inside, entering, current.award);
 
   if (over) {
     renderOutcome(current, entering, animate && !reducedMotion.matches);
@@ -276,6 +251,7 @@ async function start(resume = false) {
     const fresh = !current;
     if (fresh) current = await request("/api/visits", "POST");
     try { sessionStorage.setItem(sessionKey, current.id); } catch {}
+    await horseArtReady;
     render(current);
     if (fresh) {
       startKnock();

@@ -60,6 +60,8 @@ body[data-scene="inside"] .door-leaf:last-child { transform: translateX(103%) ro
 .masthead h1, .scene-status { position: relative; z-index: 1; }
 
 .stage {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
   grid-template-areas: "treats portal progress";
@@ -75,10 +77,9 @@ body[data-scene="inside"] .door-leaf:last-child { transform: translateX(103%) ro
   width: clamp(320px, 42vw, 552px);
   max-width: 100%;
   aspect-ratio: 1.29;
-  isolation: isolate;
 }
 .portal-opening, .portal-braid, .shutter, .visitor-space, .puppet,
-.horse-art, .horse-mouth, .horse-bell, .horse-brows, .ornaments { position: absolute; inset: 0; }
+.horse-art, .horse-mouth, .horse-bell, .horse-cyan, .horse-brows, .ornaments { position: absolute; inset: 0; }
 .portal-opening {
   inset: 18% 15% 16% 12%;
   border-radius: 50%;
@@ -87,6 +88,7 @@ body[data-scene="inside"] .door-leaf:last-child { transform: translateX(103%) ro
 }
 .portal-braid { z-index: 1; pointer-events: none; }
 .visitor-space {
+  grid-area: portal;
   z-index: 2;
   clip-path: polygon(-20% -28%, 120% -28%, 120% 78%, 92% 86%, 72% 94%, 50% 100%, 27% 95%, 8% 87%, -20% 78%);
 }
@@ -122,8 +124,6 @@ body[data-scene="inside"] .door-leaf:last-child { transform: translateX(103%) ro
 }
 .bolts { display: grid; gap: 3px; width: 100%; padding: 0; list-style: none; }
 .bolt { display: grid; place-items: center; min-width: 0; min-height: 47px; position: relative; }
-.bolt-art { width: 88%; height: 45px; transition: transform 240ms ease-out; transform: translateX(-8%); }
-.bolt.is-set .bolt-art { transform: translateX(9%); }
 .stumbles { padding: 5px 9px; }
 
 .treats {
@@ -206,14 +206,6 @@ body[data-scene="waiting"][data-reaction="sulk"] .puppet { animation: sulk 670ms
 body[data-scene="waiting"][data-reaction="laugh"] .puppet { animation: laugh 700ms ease-out, sway 4.8s 700ms ease-in-out infinite; }
 body[data-scene="waiting"][data-thinking="true"] .puppet { animation: think 2.6s ease-in-out infinite; }
 [data-reaction="laugh"] .horse-mouth { animation: chatter 680ms ease-out; }
-body[data-scene="inside"] .visitor { top: auto; bottom: 0; width: 56%; aspect-ratio: 2 / 3; transition: none; }
-body[data-scene="inside"] .visitor-space { clip-path: none; }
-body[data-scene="inside"] .portal::before {
-  content: "";
-  position: absolute;
-  inset: auto 26% -1% 26%;
-  height: 10%;
-}
 body[data-scene="inside"] :is(.portal-opening, .portal-braid, .tail-snag) { visibility: hidden; }
 .entering :is(.portal-opening, .portal-braid) { animation: frame-fold 660ms ease-in both; }
 .entering .visitor { animation: come-in 1680ms cubic-bezier(.38,.06,.36,1) both; }
@@ -263,18 +255,11 @@ body[data-scene="away"] :is(.visitor, .tail-snag) { visibility: hidden; }
   100% { visibility: hidden; transform: perspective(450px) translateX(125%) rotateY(-78deg); opacity: 0; }
 }
 @keyframes come-in {
-  0% {
-    transform: translateY(9%) scale(1.52);
-    clip-path: inset(0 0 29%);
-  }
-  30% {
-    transform: translateY(-2%) scale(1.1) rotate(5deg);
-    clip-path: inset(0);
-  }
-  49% { transform: translateX(-55%) translateY(2%) rotate(-5deg); }
-  67% { transform: translateX(-116%) translateY(17%) rotate(22deg); }
-  78% { transform: translateX(-73%) translateY(5%) rotate(8deg); }
-  100% { transform: none; clip-path: inset(0); }
+  0% { transform: translate(27%, -2%) scale(1.08) rotate(-8deg); }
+  38% { transform: translate(12%, -8%) rotate(-5deg); }
+  65% { transform: none; }
+  78% { transform: translateY(-2%) rotate(1.4deg); }
+  100% { transform: none; }
 }
 @keyframes crumbs {
   0% { opacity: 0; translate: 0; }
@@ -318,7 +303,6 @@ body[data-scene="away"] :is(.visitor, .tail-snag) { visibility: hidden; }
   .progress { width: 100%; gap: 4px; padding: 5px 2px; rotate: 1deg; }
   .bolts { gap: 2px; }
   .bolt { min-height: 27px; }
-  .bolt-art { width: 82%; height: 27px; }
   .stumbles { padding: 3px 2px; }
   .treats { margin-block-end: 4px; gap: 4px; }
   .treats figcaption { padding: 3px; }

@@ -6,10 +6,13 @@
   <title>Rhyme or Let Me In</title>
   <link rel="stylesheet" href="/static/layout.css">
   <link rel="stylesheet" href="/static/themes/bargain/theme.css">
+  <link rel="preload" as="image" href="/static/themes/bargain/mari.webp">
+  <link rel="preload" as="image" href="/static/themes/bargain/mari-inside.webp">
+  <script src="/static/horse-art.js" defer></script>
   <script src="/static/play.js" defer></script>
   <script src="/static/house-visits.js" defer></script>
 </head>
-<body data-scene="arriving">
+<body data-scene="arriving" class="shutter-closed">
   <div class="door" aria-hidden="true">
     <div class="door-leaf"></div><div class="door-leaf"></div>
   </div>
@@ -30,31 +33,38 @@
             <div class="shutter" aria-hidden="true"></div>
           </div>
           <div class="portal-braid" aria-hidden="true"></div>
-          <div class="visitor-space">
-            <div class="visitor">
-              <div class="puppet">
-                <div class="horse-art" id="horse" role="img" aria-label="Mari, a white horse skull with dark eye sockets, neon tinsel, shiny plastic baubles and a large pink bow."></div>
-                <div class="horse-mouth" aria-hidden="true"></div>
-                <div class="horse-bell bell-left" aria-hidden="true"></div>
-                <div class="horse-bell bell-right" aria-hidden="true"></div>
-                <div class="horse-brows" aria-hidden="true"></div>
-                <div class="ornaments" id="ornaments" aria-hidden="true"></div>
-              </div>
-            </div>
-          </div>
           <span class="tail-snag" aria-hidden="true"></span>
           <button class="button skip" type="button" id="skip" hidden>Skip knock</button>
         </div>
 
+        <div class="visitor-space">
+          <div class="visitor">
+            <div class="puppet">
+              <div class="horse-art" id="horse" role="img" aria-label="Mari, a white horse skull with dark eye sockets, neon tinsel, shiny plastic baubles and a large pink bow.">
+                <img class="horse-sprite horse-door" src="/static/themes/bargain/mari.webp" alt="">
+                <img class="horse-sprite horse-inside" src="/static/themes/bargain/mari-inside.webp" alt="">
+              </div>
+              <div class="horse-mouth" aria-hidden="true"></div>
+              <div class="horse-bell bell-left" aria-hidden="true"></div>
+              <div class="horse-bell bell-right" aria-hidden="true"></div>
+              <div class="horse-cyan" aria-hidden="true"></div>
+              <div class="horse-brows" aria-hidden="true"></div>
+              <div class="ornaments" id="ornaments" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+
         <section class="progress" aria-labelledby="round">
-          <h2 id="round">0 of 3 bolted</h2>
           <ol class="bolts" aria-label="Door bolts">
-            <li class="bolt"><span class="bolt-art" aria-hidden="true"></span><span class="sr-only">Bolt 1 open</span></li>
-            <li class="bolt"><span class="bolt-art" aria-hidden="true"></span><span class="sr-only">Bolt 2 open</span></li>
-            <li class="bolt"><span class="bolt-art" aria-hidden="true"></span><span class="sr-only">Bolt 3 open</span></li>
+            <li class="bolt"><span class="bolt-art" aria-hidden="true"><span class="bolt-pin"></span></span><span class="sr-only">Bolt 1 open</span></li>
+            <li class="bolt"><span class="bolt-art" aria-hidden="true"><span class="bolt-pin"></span></span><span class="sr-only">Bolt 2 open</span></li>
+            <li class="bolt"><span class="bolt-art" aria-hidden="true"><span class="bolt-pin"></span></span><span class="sr-only">Bolt 3 open</span></li>
           </ol>
-          <p class="stumbles" id="stumbles">0 of 2 misses</p>
-          <p class="stumbles" id="ornament-count"></p>
+          <div class="progress-counts">
+            <h2 id="round">0 of 3 bolted</h2>
+            <p class="stumbles" id="stumbles">0 of 2 misses</p>
+            <p class="stumbles" id="ornament-count"></p>
+          </div>
         </section>
 
         <figure class="treats">

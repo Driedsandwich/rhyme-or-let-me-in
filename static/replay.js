@@ -1,6 +1,6 @@
 "use strict";
 
-(() => {
+(async () => {
   const byId = (id) => document.getElementById(id);
   const door = document.body;
   const picker = byId("recording");
@@ -12,6 +12,7 @@
 
   const visits = Array.isArray(window.VISITS) ? window.VISITS : [];
   if (!visits.length) return;
+  await horseArtReady;
 
   const endings = {
     turned_away: ["away", "Mari has left", "You turned her away!"],
@@ -24,10 +25,6 @@
     ["model", "Model"],
     ["visitor", "Visitor"]
   ]);
-  const ornamentHooks = [
-    [75, 26], [22, 38], [77, 40], [27, 23], [17, 49], [71, 17], [76, 59], [24, 57],
-    [38, 15], [87, 32], [16, 30], [66, 62], [84, 49], [31, 62], [87, 56], [16, 58]
-  ];
   const stepLengths = {knock: 1400, verse: 4100, answer: 3400, stumble: 4600};
   const timeLimit = 36000;
   let visit;
@@ -99,31 +96,14 @@
     const awardId = visit.award?.id;
     const awardIndex = awardId ? ids.lastIndexOf(awardId) : -1;
     if (!inside && awardIndex >= 0) ids.splice(awardIndex, 1);
-    const signature = JSON.stringify([ids, entering]);
+    const count = (visit.horse?.ornament_count ?? visit.horse?.ornaments?.length ?? 0) -
+      Number(!inside && awardIndex >= 0);
+    byId("ornament-count").textContent = `${count} ${count === 1 ? "ornament" : "ornaments"}`;
+    const signature = JSON.stringify([ids, inside, entering]);
     if (container.dataset.ids === signature) return;
     container.dataset.ids = signature;
 
-    const hooks = new Map();
-    const pieces = ids.map((id, pieceIndex) => {
-      if (!hooks.has(id)) hooks.set(id, {slot: hooks.size, copies: 0});
-      const hook = hooks.get(id);
-      const [x, y] = ornamentHooks[hook.slot % ornamentHooks.length];
-      const copy = hook.copies++;
-      const offset = Math.min(4, copy * 2.2);
-      const direction = copy % 2 ? 1 : -1;
-      const size = Math.max(.55, 1 - copy * .13);
-      const piece = document.createElement("span");
-      piece.className = "trinket";
-      piece.dataset.ornament = id;
-      piece.style.left = `${x + direction * offset}%`;
-      piece.style.top = `${y + offset * .55}%`;
-      piece.style.width = `${13 * size}%`;
-      piece.style.height = `${8.7 * size}%`;
-      piece.style.rotate = `${(x < 50 ? -13 : 15) + direction * offset * 5}deg`;
-      piece.classList.toggle("fresh", entering && pieceIndex === awardIndex);
-      return piece;
-    });
-    container.replaceChildren(...pieces);
+    paintTrinkets(container, ids, inside, entering ? awardIndex : -1);
   }
 
   function renderProgress({accepted, missed}, ended) {
