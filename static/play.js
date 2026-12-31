@@ -17,9 +17,13 @@ let resumeOnIdle = false;
 let knockTimer;
 let plateTimer;
 const cakeBiteTime = 1100;
+// Mari stops writing after nine seconds, so a longer wait means a lost connection.
+const writingLimit = 45000;
+const pollLimit = 15000;
 
-async function request(path, method = "GET", data) {
+async function request(path, method = "GET", data, wait) {
   const options = {method};
+  if (wait) options.signal = AbortSignal.timeout(wait);
   if (data !== undefined) {
     options.headers = {"Content-Type": "application/json"};
     options.body = JSON.stringify(data);
@@ -70,10 +74,12 @@ async function watchWriting(current) {
   showWriting(true);
   try {
     const path = `/api/visits/${current.id}`;
+    const giveUp = performance.now() + writingLimit;
     while (current.writing_next_verse) {
+      if (performance.now() > giveUp) throw new Error("The next song never arrived.");
       await new Promise((resolve) => setTimeout(resolve, 500));
       try {
-        current = await request(path);
+        current = await request(path, "GET", undefined, pollLimit);
       } catch (error) {
         if (error.status && error.status < 500 && error.status !== 429) throw error;
       }

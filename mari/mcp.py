@@ -169,6 +169,8 @@ def _normalize_origin(value):
             port = url.port
         except ValueError:
             return ""
+        if port == 0:
+            return ""
         host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
         default_port = 443 if url.scheme == "https" else 80
         authority = f"{host}:{port}" if port is not None and port != default_port else host
@@ -177,9 +179,10 @@ def _normalize_origin(value):
 
 
 def public_origins():
-    values = [value.strip() for value in os.environ.get("MARI_PUBLIC_ORIGIN", "").split(",")]
+    setting = os.environ.get("MARI_PUBLIC_ORIGIN", "").strip()
+    values = [value.strip() for value in setting.split(",")]
     origins = [_normalize_origin(value) for value in values if value]
-    if "" in origins:
+    if "" in origins or (setting and not origins):
         raise ValueError("MARI_PUBLIC_ORIGIN needs addresses such as https://mari.example.")
     return origins
 

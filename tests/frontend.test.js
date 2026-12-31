@@ -40,7 +40,7 @@ class Element {
   select() {}
 }
 
-function browser({saved, fetch, sprites = [], motion = false} = {}) {
+function browser({saved, fetch, sprites = [], motion = false, clock = performance} = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -59,7 +59,7 @@ function browser({saved, fetch, sprites = [], motion = false} = {}) {
       querySelector: (selector) => selector === ".replay-controls" ? element(selector) : null,
       addEventListener() {}
     },
-    window, fetch, setTimeout, clearTimeout, performance,
+    window, fetch, setTimeout, clearTimeout, performance: clock, AbortSignal,
     Option: function (label, value) { Object.assign(this, {label, value}); },
     sessionStorage: {getItem: () => saved, setItem: (_, id) => { saved = id; }}
   });
@@ -158,6 +158,27 @@ test("a reload during writing polls until the next song and blocks extra answers
   assert.equal(page.element("rule").children[1].textContent, "“coat”");
   assert.equal(page.element("verse").attributes.has("aria-busy"), false);
   assert.deepEqual(requests, Array(2).fill(["/api/visits/visit-id", "GET"]));
+});
+
+test("a song that never arrives gives the player a way to try again", async () => {
+  let now = 0;
+  const signals = [];
+  const page = browser({
+    saved: "visit-id",
+    clock: {now: () => now},
+    fetch: async (_, options) => {
+      signals.push(options.signal);
+      if (signals.length === 1) return response(liveVisit({writing_next_verse: true}));
+      now += 50000;
+      throw new Error("timed out");
+    }
+  });
+  page.run("horse-art.js");
+  page.run("play.js");
+  await until(() => page.element("outcome-title").textContent === "The door is stuck.");
+  assert.equal(page.element("again").attributes.get("aria-disabled"), "false");
+  assert.equal(signals[0], undefined);
+  assert.ok(signals.slice(1).every((signal) => signal instanceof AbortSignal));
 });
 
 test("pageshow refetches the saved visit when restored from history", async () => {

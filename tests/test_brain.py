@@ -155,7 +155,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(json.loads(material["content"]), {
             "target": next_turn["verse"]["target"], "round": 2,
             "last_excuse": next_turn["answers"][-1], "recent_ornaments": [award["name"]],
-            "earlier_lines": sorted(line.lower() for line in
+            "earlier_lines": sorted(line.lower().translate({ord(mark): None for mark in ".!"}) for line in
                                     (first["verse"]["line1"], first["verse"]["line2"])),
         })
         self.assertEqual(next_turn["verse"]["source"], "model")
@@ -443,3 +443,17 @@ class GatewayTests(unittest.TestCase):
                                        "My excuse here.", self.lexicon, time.monotonic() + 1)
         self.assertIsNone(verse)
         self.assertIn("fresh lines", reason)
+        repeated = dict(REPLY, line1=REPLY["line1"].rstrip(".!?") + "!?")
+        verse, reason = brain.couplet(json.dumps(repeated), "door", {brain.line_key(REPLY["line1"])},
+                                       "My excuse here.", self.lexicon, time.monotonic() + 1)
+        self.assertIsNone(verse)
+        self.assertIn("fresh lines", reason)
+
+    def test_songs_inside_thoughts_are_ignored(self):
+        song = json.dumps(REPLY)
+        for content, accepted in ((f"<think>{song}</think>", False), (f"<think>{song}", False),
+                                  (f"<think>hm</think>{song}", True)):
+            with self.subTest(content=content[:20], accepted=accepted):
+                verse, _ = brain.couplet(content, "door", set(), "My excuse here.",
+                                         self.lexicon, time.monotonic() + 1)
+                self.assertEqual(verse is not None, accepted)

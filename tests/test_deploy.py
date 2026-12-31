@@ -298,6 +298,8 @@ class InstallTests(unittest.TestCase):
             settings.write_bytes(saved)
             for field, value in (("MARI_PUBLIC_ORIGIN", "https://example.test/test-secret"),
                                  ("MARI_DAILY_VISITS", "test-secret"), ("MARI_MAX_CONNECTIONS", "0"),
+                                 ("MARI_DAILY_VISITS", str(2**63)), ("MARI_PUBLIC_ORIGIN", " , "),
+                                 ("MARI_PUBLIC_ORIGIN", "https://example.test:0"),
                                  ("MARI_GATEWAY", "https://example.test/test-secret")):
                 with self.subTest(field=field):
                     rejected(field, **{field: value})
@@ -308,6 +310,31 @@ class InstallTests(unittest.TestCase):
                     self.assertNotIn(b"test-secret", startup.stderr)
             settings.write_text('{"MARI_DAILY_VISITS": "-1"}')
             rejected("MARI_DAILY_VISITS")
+
+    def test_unwritable_settings_or_failed_registration_change_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installer = self.stage(root / "release")
+            home = root / "home"
+            state = home / "rhyme" / "state"
+            state.mkdir(parents=True)
+            settings = state / "mari.env"
+            settings.write_text('{"MARI_MODEL": "old"}')
+            called = root / "called"
+            self.add_fake(root / "sprite-env", f"""\
+                : > "{called}"
+                exit 1
+            """)
+            env = {"HOME": str(home), "PATH": f"{root}:{os.environ['PATH']}", "MARI_MODEL": "new"}
+            for writable in (False, True):
+                with self.subTest(writable=writable):
+                    state.chmod(0o700 if writable else 0o500)
+                    result = subprocess.run(["sh", str(installer)], env=env, capture_output=True, timeout=5)
+                    state.chmod(0o700)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(called.exists(), writable)
+                    self.assertEqual(json.loads(settings.read_text()), {"MARI_MODEL": "old"})
+                    self.assertEqual(list(state.iterdir()), [settings])
 
     def test_measurement_database_registration_and_return_to_production(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -350,10 +377,15 @@ class InstallTests(unittest.TestCase):
         self.assertLess(docs.index("### Find every public origin"), docs.index("### Stage and register"))
         publish = next(block for block in docs.split("```") if "code=$(curl" in block)
         probe = publish[publish.index("\n(\n"):]
+        self.assertNotIn(") &&", probe)  # The shell ignores set -e inside such a list.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "requests"
+            self.add_fake(root / "fly", """\
+                test "$2" != "$TEST_FLY_FAILS"
+            """)
             self.add_fake(root / "curl", """\
+                if [ "$1" = "-fsS" ]; then test "$2" != "$URL/$TEST_GET_FAILS"; exit; fi
                 test "$6" = "-H" && test "$9" = "Content-Type: application/json" &&
                     test "${10}" = "--data" && test "${11}" = "{}" || exit 1
                 origin=${12%/api/visits}
@@ -366,6 +398,8 @@ class InstallTests(unittest.TestCase):
                 fi
             """)
             env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "TEST_REQUESTS": str(log),
+                   "URL": "https://short.example", "ORG": "org", "SPRITE": "mari",
+                   "TEST_FLY_FAILS": "none", "TEST_GET_FAILS": "none",
                    "PUBLIC_ORIGINS": "https://short.example,https://long.example,https://custom.example"}
             for status, code in (("201", 0), ("403", 1)):
                 with self.subTest(status=status):
@@ -375,6 +409,16 @@ class InstallTests(unittest.TestCase):
                     self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                     self.assertEqual(log.read_text().splitlines(), env["PUBLIC_ORIGINS"].split(","))
                     self.assertIn(f"https://long.example {status}", result.stdout)
+                    self.assertEqual("All checks passed." in result.stdout, code == 0)
+            for failure in ({"TEST_FLY_FAILS": "services"}, {"TEST_FLY_FAILS": "config"},
+                            {"TEST_GET_FAILS": "healthz"}, {"TEST_GET_FAILS": "api/horse"}):
+                with self.subTest(failure=failure):
+                    log.write_text("")
+                    result = subprocess.run(["sh", "-c", probe], env={**env, "TEST_LONG_STATUS": "201", **failure},
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("All checks passed.", result.stdout)
+                    self.assertEqual(log.read_text(), "")
 
     @staticmethod
     def add_fake(path, body):

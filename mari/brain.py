@@ -20,6 +20,7 @@ TOKEN_LIMIT = 1200
 GATEWAY = re.compile(r"http://sprite\.internal(/v1/gateway/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+)/?")
 QUOTES = str.maketrans("‘’“”", "''\"\"")
 LINE = re.compile(r"""[A-Za-z0-9 .,!?;:'"()-]{12,62}""")
+THOUGHTS = re.compile(r"<think>.*?(?:</think>|\Z)", re.DOTALL | re.IGNORECASE)
 DOMAIN = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
 SYSTEM_PROMPT = (
     "You are Mari, a boastful Welsh horse skull trading rhymes at a stranger's front door because "
@@ -37,11 +38,12 @@ SYSTEM_PROMPT = (
 
 
 def line_key(line):
-    return " ".join(line.translate(QUOTES).lower().split())
+    return " ".join(re.findall(r"[a-z0-9']+", line.translate(QUOTES).lower()))
 
 
 def couplet(content, target, previous_lines, excuse, lexicon, deadline):
     """Find the couplet in message content, allowing prose, fences and extra fields."""
+    content = THOUGHTS.sub("", content)
     decoder = json.JSONDecoder()
     for opening in re.finditer(r"\{", content):
         if time.monotonic() >= deadline:

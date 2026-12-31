@@ -93,15 +93,16 @@ command = ["python3", "-B", str(release / "play.py"), "--host", "0.0.0.0",
            "--port", "8080", "--db", str(database)]
 if settings:
     command = ["env", *(f"{name}={value}" for name, value in settings.items()), *command]
-subprocess.run(["sprite-env", "service", "register", "http", "--port", "8080",
-                "--protocol", "http", "--restart", "always", "--", *command], check=True)
 
+# Write the settings first. A full disk then stops the install before the service changes.
 output = NamedTemporaryFile(mode="w", encoding="utf-8", dir=state, delete=False)
 temporary = Path(output.name)
 try:
     with output:
         json.dump(settings, output)
         output.write("\n")
+    subprocess.run(["sprite-env", "service", "register", "http", "--port", "8080",
+                    "--protocol", "http", "--restart", "always", "--", *command], check=True)
     temporary.replace(settings_path)
 finally:
     temporary.unlink(missing_ok=True)

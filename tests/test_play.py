@@ -2,6 +2,7 @@
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import http.client
 import json
 import os
@@ -34,6 +35,23 @@ class DatabaseStartupTests(unittest.TestCase):
         self.assertEqual(store.read_horse()["ornament_count"], 0)
         visit = store.create()
         self.assertEqual(store.read_or_act(visit["id"])["id"], visit["id"])
+
+    def test_one_damaged_table_is_preserved_at_startup_and_fails_the_health_check(self):
+        store = VisitStore(self.database)
+        store.create()
+        with closing(sqlite3.connect(self.database)) as db:
+            size = db.execute("PRAGMA page_size").fetchone()[0]
+            page = db.execute("SELECT rootpage FROM sqlite_master WHERE name = 'daily_usage'").fetchone()[0]
+        with self.database.open("r+b") as file:
+            file.seek((page - 1) * size)
+            file.write(b"\xff" * size)
+        with self.assertRaises(sqlite3.DatabaseError):
+            store.check()
+        with self.assertLogs(level="WARNING"):
+            store = VisitStore(self.database)
+        self.assertEqual(len(list(self.database.parent.glob("visits.sqlite3.corrupt-*"))), 1)
+        store.check()
+        store.create()
 
     def test_locked_database_is_left_in_place(self):
         store = VisitStore(self.database)

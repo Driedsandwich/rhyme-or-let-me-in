@@ -39,6 +39,7 @@ HOUSE_VISIT_TIMEOUT = 600
 SWEEP_INTERVAL = 60
 VISIT_POST_LIMIT = 20
 SUBMISSIONS = {"answer", "stumble", "stopped"}
+ENV_CEILING = 1_000_000
 ENV_LIMITS = {
     "MARI_MAX_CONNECTIONS": (32, 1),
     "MARI_POSTS_PER_MINUTE": (240, 0),
@@ -63,8 +64,8 @@ def env_limit(name, default, minimum=0):
         value = int(os.environ.get(name, default))
     except ValueError:
         raise ValueError(f"{name} must be an integer.") from None
-    if value < minimum:
-        raise ValueError(f"{name} must be at least {minimum}.")
+    if not minimum <= value <= ENV_CEILING:
+        raise ValueError(f"{name} must be from {minimum} to {ENV_CEILING}.")
     return value
 
 
@@ -93,7 +94,7 @@ class VisitStore:
         try:
             self.initialize_db()
         except sqlite3.DatabaseError as error:
-            code = getattr(error, "sqlite_errorcode", 0) & 0xff
+            code = getattr(error, "sqlite_errorcode", sqlite3.SQLITE_CORRUPT) & 0xff
             if code not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
                 raise
             self.preserve_corrupt_db()
@@ -123,6 +124,9 @@ class VisitStore:
     def initialize_db(self):
         with closing(sqlite3.connect(self.database)) as db:
             db.execute("PRAGMA journal_mode = DELETE")
+            # A damaged table can sit unread until the first visit needs it.
+            if db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("The database failed its integrity check.")
         with self.write() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS visits (
@@ -200,6 +204,11 @@ class VisitStore:
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("BEGIN")
             yield db
+
+    def check(self):
+        with self.read() as db:
+            db.execute("SELECT visits FROM daily_usage LIMIT 1").fetchone()
+            db.execute("SELECT id FROM visits LIMIT 1").fetchone()
 
     @staticmethod
     def take_daily_slot(db, day, column, limit):
@@ -914,6 +923,7 @@ class PlayHandler(BaseHTTPRequestHandler):
             json_body(self.read_body(), set(), allow_empty=True)
             return 201, store.create()
         if path == "/healthz" and method == "GET":
+            store.check()
             return 200, {"ok": True}
         if path == "/api/peer-headers" and self.server.public:
             if method == "GET":

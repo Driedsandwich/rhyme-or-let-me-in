@@ -243,12 +243,12 @@ and check the service command and endpoint. Use the `URL` and
 accepts a visit POST with its own `Origin` header and returns HTTP 201.
 
 ```sh
-fly sprites services status -o "$ORG" "$SPRITE" http
-fly sprites config update -o "$ORG" "$SPRITE" --url-auth public
-curl -fsS "$URL/healthz"
-curl -fsS "$URL/api/horse"
 (
-    set -f
+    set -euf
+    fly sprites services status -o "$ORG" "$SPRITE" http
+    fly sprites config update -o "$ORG" "$SPRITE" --url-auth public
+    curl -fsS "$URL/healthz"
+    curl -fsS "$URL/api/horse"
     : "${PUBLIC_ORIGINS:?Find the public origins first}"
     IFS=,
     failed=0
@@ -258,8 +258,16 @@ curl -fsS "$URL/api/horse"
         printf '%s %s\n' "$origin" "$code"
         [ "$code" = 201 ] || failed=1
     done
-    exit "$failed"
+    [ "$failed" = 0 ] || exit 1
+    echo 'All checks passed.'
 )
+```
+
+Without “All checks passed.” at the end, close the URL, then put the production database back with
+the restore step at the end of this section. Fix the cause and run the block again.
+
+```sh
+fly sprites config update -o "$ORG" "$SPRITE" --url-auth sprite
 ```
 
 Open one of the checked addresses in a signed-out browser and close its tab
