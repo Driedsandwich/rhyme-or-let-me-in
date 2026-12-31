@@ -155,6 +155,8 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(json.loads(material["content"]), {
             "target": next_turn["verse"]["target"], "round": 2,
             "last_excuse": next_turn["answers"][-1], "recent_ornaments": [award["name"]],
+            "earlier_lines": sorted(line.lower() for line in
+                                    (first["verse"]["line1"], first["verse"]["line2"])),
         })
         self.assertEqual(next_turn["verse"]["source"], "model")
         self.assertNotIn("’", next_turn["verse"]["line2"])
