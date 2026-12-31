@@ -950,7 +950,11 @@ class PlayHandler(BaseHTTPRequestHandler):
         if not file.is_relative_to(STATIC.resolve()) or not file.is_file():
             raise ApiError(404, "not_found", "Open the app from /.")
         content_type = mimetypes.guess_type(file)[0] or "application/octet-stream"
-        self.respond(200, content_type, file.read_bytes())
+        payload = file.read_bytes()
+        if path == "/" and (origins := mcp.public_origins()):
+            # Link previews only accept absolute addresses.
+            payload = payload.replace(b'content="/', f'content="{origins[0]}/'.encode())
+        self.respond(200, content_type, payload)
 
     def respond_json(self, status, payload, retry_after=None):
         self.respond(status, "application/json; charset=utf-8",

@@ -57,6 +57,19 @@ class PublicTests(unittest.TestCase):
         self.assertEqual((status, data), (200, {"names": ["Fly-Client-IP", "X-Forwarded-For"]}))
         self.assertEqual(logs.getvalue(), "")
 
+    def test_link_preview_uses_the_first_public_address(self):
+        os.environ["MARI_PUBLIC_ORIGIN"] = "https://mari.example, https://play.example"
+        self.start()
+        with closing(HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)) as connection:
+            connection.request("GET", "/")
+            page = connection.getresponse().read().decode()
+            self.assertIn('property="og:url" content="https://mari.example/"', page)
+            self.assertIn('property="og:image" content="https://mari.example/static/share.jpg"', page)
+            connection.request("GET", "/static/share.jpg")
+            response = connection.getresponse()
+            self.assertEqual((response.status, response.getheader("Content-Type")), (200, "image/jpeg"))
+            self.assertTrue(response.read().startswith(b"\xff\xd8"))
+
     def test_origin_is_exact_when_configured(self):
         os.environ["MARI_PUBLIC_ORIGIN"] = "https://mari.example/"
         self.start()
