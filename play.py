@@ -26,6 +26,7 @@ from mari import brain, door, match, mcp, rhyme
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
+ROSTER = ROOT / "data" / "houses.json"
 BODY_LIMIT = 4096
 REQUEST_TIMEOUT = 10
 LOCAL_HOST = "127.0.0.1"
@@ -38,18 +39,30 @@ HOUSE_VISIT_TIMEOUT = 600
 SWEEP_INTERVAL = 60
 VISIT_POST_LIMIT = 20
 SUBMISSIONS = {"answer", "stumble", "stopped"}
+ENV_LIMITS = {
+    "MARI_MAX_CONNECTIONS": (32, 1),
+    "MARI_POSTS_PER_MINUTE": (240, 0),
+    "MARI_DAILY_VISITS": (3000, 0),
+    "MARI_DAILY_CALLS": (300, 0),
+    "MARI_HOUSE_COOLDOWN_SECONDS": (600, 0),
+    "MARI_DAILY_HOUSE_VISITS": (40, 0),
+}
 
 
 class ApiError(Exception):
-    def __init__(self, status, code, message, retry_after=None):
+    def __init__(self, status, code, message, retry_after=None, *, visit_id=None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.retry_after = retry_after
+        self.visit_id = visit_id
 
 
 def env_limit(name, default, minimum=0):
-    value = int(os.environ.get(name, default))
+    try:
+        value = int(os.environ.get(name, default))
+    except ValueError:
+        raise ValueError(f"{name} must be an integer.") from None
     if value < minimum:
         raise ValueError(f"{name} must be at least {minimum}.")
     return value
@@ -67,8 +80,8 @@ class VisitStore:
     def __init__(self, database, *, keep_words=False, max_workers=32):
         self.database = database
         self.keep_words = keep_words
-        self.daily_visits = env_limit("MARI_DAILY_VISITS", 3000)
-        self.daily_calls = env_limit("MARI_DAILY_CALLS", 300)
+        self.daily_visits = env_limit("MARI_DAILY_VISITS", *ENV_LIMITS["MARI_DAILY_VISITS"])
+        self.daily_calls = env_limit("MARI_DAILY_CALLS", *ENV_LIMITS["MARI_DAILY_CALLS"])
         self.brain = brain.Brain(max_workers)
         self.lexicon = rhyme.load(ROOT / "data" / "cmudict.dict")
         self.bank = json.loads((ROOT / "data" / "bank.json").read_text(encoding="utf-8"))
@@ -77,6 +90,37 @@ class VisitStore:
         self.admit_post = lambda visit_id=None: None
         self.pending_answers = set()
         self.pending_lock = Lock()
+        try:
+            self.initialize_db()
+        except sqlite3.DatabaseError as error:
+            code = getattr(error, "sqlite_errorcode", 0) & 0xff
+            if code not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                raise
+            self.preserve_corrupt_db()
+            self.initialize_db()
+
+    def preserve_corrupt_db(self):
+        database = Path(self.database)
+        backup = database.with_name(f"{database.name}.corrupt-{uuid4().hex}")
+        moved = []
+        try:
+            for suffix in ("", "-journal", "-wal", "-shm"):
+                source = Path(str(database) + suffix)
+                destination = Path(str(backup) + suffix)
+                try:
+                    source.rename(destination)
+                except FileNotFoundError:
+                    if not suffix:
+                        raise
+                else:
+                    moved.append((source, destination))
+        except OSError:
+            for source, destination in reversed(moved):
+                destination.rename(source)
+            raise
+        logging.warning("Corrupt SQLite database moved from %r to %r.", str(database), str(backup))
+
+    def initialize_db(self):
         with closing(sqlite3.connect(self.database)) as db:
             db.execute("PRAGMA journal_mode = DELETE")
         with self.write() as db:
@@ -337,7 +381,7 @@ class VisitStore:
                 if answering:
                     if action is not None:
                         raise ApiError(409, "stale_turn", "Mari is still writing the next song.")
-                    return self.view(db, current, record, ())
+                    return self.view(db, current, record, (), writing_next_verse=True)
                 if action is not None and action != "answer":
                     data = self.action_body(action, body, record)
                 now = time.time()
@@ -370,7 +414,11 @@ class VisitStore:
                 latest, latest_record = self.load(db, visit_id)
                 if latest.state != "awaiting_answer" or len(latest_record["events"]) != after:
                     raise stale_turn()
-                return self.finish_action(db, current, record, events, time.time(), verse)
+                result = self.finish_action(db, current, record, events, time.time(), verse)
+                with self.pending_lock:
+                    self.pending_answers.discard(visit_id)
+                    pending = False
+                return result
         finally:
             if pending:
                 with self.pending_lock:
@@ -449,7 +497,7 @@ class VisitStore:
              current.last_at if current.ornament else None, current.id),
         )
 
-    def view(self, db, current, record, events):
+    def view(self, db, current, record, events, *, writing_next_verse=False):
         verse = {**asdict(current.verse), "target": current.verse.target}
         feedback = next((asdict(event) for event in events if event.kind in SUBMISSIONS), None)
         if feedback and feedback["kind"] == "stopped":
@@ -464,6 +512,7 @@ class VisitStore:
             "events": record["events"],
             "hints": record["hints"],
             "feedback": feedback,
+            "writing_next_verse": writing_next_verse,
             "farewell": record["farewell"],
             "award": self.ornaments.get(current.ornament),
             "horse": self.horse(db),
@@ -476,8 +525,8 @@ class HouseVisits:
     def __init__(self, store, roster_path):
         self.store = store
         self.houses = door.load_roster(roster_path)
-        self.cooldown = env_limit("MARI_HOUSE_COOLDOWN_SECONDS", 600)
-        self.daily_limit = env_limit("MARI_DAILY_HOUSE_VISITS", 40)
+        self.cooldown = env_limit("MARI_HOUSE_COOLDOWN_SECONDS", *ENV_LIMITS["MARI_HOUSE_COOLDOWN_SECONDS"])
+        self.daily_limit = env_limit("MARI_DAILY_HOUSE_VISITS", *ENV_LIMITS["MARI_DAILY_HOUSE_VISITS"])
         self.client = door.DoorClient()
         self.worker = None
         self.start_lock = Lock()
@@ -507,7 +556,12 @@ class HouseVisits:
                               (house.id,)).fetchone()[0]
             if last is not None and last + self.cooldown > created_at:
                 retry = math.ceil(last + self.cooldown - created_at)
-                raise ApiError(429, "house_cooldown", "Give that house a little peace.", retry)
+                finished = db.execute("""
+                    SELECT id FROM house_visits WHERE house_id = ? AND outcome IS NOT NULL
+                    ORDER BY finished_at DESC, id DESC LIMIT 1
+                """, (house.id,)).fetchone()
+                raise ApiError(429, "house_cooldown", "Give that house a little peace.", retry,
+                               visit_id=finished[0] if finished else None)
             count = db.execute("SELECT COUNT(*) FROM house_visits WHERE day = ?", (day,)).fetchone()[0]
             if count >= self.daily_limit:
                 midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), UTC)
@@ -673,11 +727,11 @@ class LimitedServer(ThreadingHTTPServer):
 
     def __init__(self, address, handler):
         self.public = address[0] != LOCAL_HOST
-        self.post_limit = env_limit("MARI_POSTS_PER_MINUTE", 240)
+        self.post_limit = env_limit("MARI_POSTS_PER_MINUTE", *ENV_LIMITS["MARI_POSTS_PER_MINUTE"])
         self.posts = deque()
         self.visit_posts = {}
         self.posts_lock = Lock()
-        self.max_connections = env_limit("MARI_MAX_CONNECTIONS", 32, minimum=1)
+        self.max_connections = env_limit("MARI_MAX_CONNECTIONS", *ENV_LIMITS["MARI_MAX_CONNECTIONS"])
         self.connections = BoundedSemaphore(self.max_connections)
         super().__init__(address, handler)
 
@@ -738,12 +792,12 @@ class LimitedServer(ThreadingHTTPServer):
 
 class PlayServer(LimitedServer):
     def __init__(self, port, database, host=LOCAL_HOST, *, keep_words=False,
-                 roster_path=ROOT / "data" / "houses.json"):
+                 roster_path=ROSTER):
         if keep_words and host != LOCAL_HOST:
             raise ValueError("--keep-words requires --host 127.0.0.1.")
         self.public_origins = set(mcp.public_origins())
         self.store = VisitStore(database, keep_words=keep_words,
-                                max_workers=env_limit("MARI_MAX_CONNECTIONS", 32, minimum=1))
+                                max_workers=env_limit("MARI_MAX_CONNECTIONS", *ENV_LIMITS["MARI_MAX_CONNECTIONS"]))
         self.house_visits = HouseVisits(self.store, roster_path)
         self.stop_sweep = Event()
         self.sweeper = None
@@ -825,8 +879,10 @@ class PlayHandler(BaseHTTPRequestHandler):
             else:
                 self.static_file(path)
         except ApiError as error:
-            self.respond_json(error.status, {"error": {"code": error.code,
-                                                       "message": str(error)}}, error.retry_after)
+            details = {"code": error.code, "message": str(error)}
+            if error.visit_id is not None:
+                details["visit_id"] = error.visit_id
+            self.respond_json(error.status, {"error": details}, error.retry_after)
         except (UnicodeError, ValueError):
             self.send_error(400)
         except sqlite3.Error:
@@ -918,6 +974,16 @@ class PlayHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
 
 
+def check_config():
+    mcp.public_origins()
+    for name, limits in ENV_LIMITS.items():
+        env_limit(name, *limits)
+    gateway = os.environ.get("MARI_GATEWAY", "").strip()
+    if gateway and not brain.gateway_path(gateway):
+        raise ValueError("MARI_GATEWAY needs a Sprite connector gateway base URL.")
+    door.load_roster(ROSTER)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=LOCAL_HOST)
@@ -925,10 +991,15 @@ def main():
     parser.add_argument("--db", type=Path, default=ROOT / "visits.sqlite3")
     parser.add_argument("--keep-words", action="store_true",
                         help="Keep visitor lines for local replays (127.0.0.1 only).")
+    parser.add_argument("--check-config", action="store_true",
+                        help="Validate startup settings without opening the database or listening.")
     args = parser.parse_args()
     if args.keep_words and args.host != LOCAL_HOST:
         parser.error("--keep-words requires --host 127.0.0.1.")
     try:
+        check_config()
+        if args.check_config:
+            return
         server = PlayServer(args.port, args.db, args.host, keep_words=args.keep_words)
     except ValueError as error:
         parser.error(str(error))

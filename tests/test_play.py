@@ -4,14 +4,55 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
-from mari import rhyme
-from play import PlayServer, ROOT
+from house import HouseAgent
+from mari import match, rhyme
+from play import PlayServer, ROOT, VisitStore
+
+
+class DatabaseStartupTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.database = Path(directory) / "visits.sqlite3"
+
+    def test_corrupt_database_is_preserved_and_new_database_accepts_visits(self):
+        damaged = b"not a SQLite database\n" * 20
+        self.database.write_bytes(damaged)
+        with self.assertLogs(level="WARNING") as log:
+            store = VisitStore(self.database)
+        backup, = self.database.parent.glob("visits.sqlite3.corrupt-*")
+        self.assertEqual(backup.read_bytes(), damaged)
+        self.assertEqual(len(log.output), 1)
+        self.assertIn(str(backup), log.output[0])
+        self.assertEqual(store.read_horse()["ornament_count"], 0)
+        visit = store.create()
+        self.assertEqual(store.read_or_act(visit["id"])["id"], visit["id"])
+
+    def test_locked_database_is_left_in_place(self):
+        store = VisitStore(self.database)
+        visit = store.create()
+        connect = sqlite3.connect
+        with store.write(), patch("play.sqlite3.connect", side_effect=lambda path, **_: connect(path, timeout=0)):
+            with self.assertRaises(sqlite3.OperationalError) as error:
+                VisitStore(self.database)
+        self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+        self.assertEqual(list(self.database.parent.iterdir()), [self.database])
+        self.assertEqual(store.read_or_act(visit["id"])["id"], visit["id"])
+
+    def test_database_open_failure_preserves_the_path(self):
+        self.database.mkdir()
+        with self.assertRaises(sqlite3.OperationalError) as error:
+            VisitStore(self.database)
+        self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_CANTOPEN)
+        self.assertTrue(self.database.is_dir())
+        self.assertEqual(list(self.database.parent.iterdir()), [self.database])
 
 
 class PlayTests(unittest.TestCase):
@@ -260,6 +301,17 @@ class PlayTests(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
+    def test_neighbour_copy_describes_watching_a_separate_game(self):
+        html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Pick an AI neighbour and watch Mari try to talk her way in. Your game stays open.", html)
+        self.assertNotIn("Your own visit stays open.", html)
+
+    def test_initial_rules_explain_word_minimum_and_scoring(self):
+        html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Use at least four words. End on a rhyme for <strong>“door”</strong>. "
+                      "Three rhymes bolt the door. Two misses and she's in.", html)
+        self.assertNotIn("Any excuse will do", html)
+
     def test_night_visit_completion_refreshes_the_horse_and_count(self):
         script = (ROOT / "static" / "house-visits.js").read_text(encoding="utf-8")
         self.assertRegex(script, r'activePoll = undefined;[\s\S]*?\{visits\}, horse\].*request\("/api/horse"\)')
@@ -293,6 +345,38 @@ class BankTests(unittest.TestCase):
     def setUpClass(cls):
         cls.bank = json.loads((ROOT / "data" / "bank.json").read_text(encoding="utf-8"))
         cls.lexicon = rhyme.load(ROOT / "data" / "cmudict.dict")
+
+    def test_edited_lines_keep_their_rhyme_targets(self):
+        edits = {
+            "Let me come in and I'll tiptoe down the hall!": "hall",
+            "Unbolt the door. Show me what jam you can spare!": "spare",
+            "Unbolt the door and let me in for a bite!": "bite",
+        }
+        verses = {second: first for first, second in self.bank["verses"]}
+        for line, target in edits.items():
+            with self.subTest(line=line):
+                self.assertEqual(rhyme.last_word(line), target)
+                self.assertIn(self.lexicon.verdict(rhyme.last_word(verses[line]), target), rhyme.RHYMES)
+        self.assertIn("I know when I'm outsung. Mind the crumbs for me!",
+                      self.bank["farewells"]["turned_away"])
+
+    def test_kettle_can_quote_any_deliberate_miss_as_a_password(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        with patch.dict(os.environ, {}, clear=True):
+            house = HouseAgent("The Kettle", Path(directory) / "house.sqlite3")
+        with patch("house.random.Random") as random:
+            random.return_value.random.return_value = 0.2
+            for target in ("coat", "too", "bite"):
+                with self.subTest(target=target):
+                    reply = house.reply({"visit_id": "1", "round": 2, "last_reason": None,
+                                         "must_rhyme_with": target, "used_lines": []})
+                    self.assertEqual(reply, {"action": "answer",
+                                             "line": f"We only open up for the password ‘{target}’."})
+                    verse = next(match.Verse(*lines, "bank") for lines in self.bank["verses"]
+                                 if rhyme.last_word(lines[1]) == target)
+                    current, _ = match.new("1", house.name, verse, self.lexicon, 0)
+                    _, (miss,) = match.answer(current, reply["line"], self.lexicon, set(), 1)
+                    self.assertEqual(miss.reason, "same_word")
 
     def test_every_verse_is_short_and_has_a_usable_rhyme_target(self):
         verses = self.bank["verses"]

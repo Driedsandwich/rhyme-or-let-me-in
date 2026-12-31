@@ -33,23 +33,34 @@ def plain_line(value):
 
 
 def load_roster(path):
-    entries = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        raise ValueError(f"{path}: the roster must be readable JSON.") from None
     if not isinstance(entries, list):
-        raise ValueError("The house roster must be a list.")
+        raise ValueError(f"{path}: the roster must be a list.")
     houses = {}
-    for entry in entries:
-        if (not isinstance(entry, dict) or entry.keys() != {"id", "name", "base_url", "intro"}
-                or not all(plain_line(value) for value in entry.values())):
-            raise ValueError("Each house needs an id, name, base_url and one-line intro.")
+    fields = ("id", "name", "base_url", "intro")
+    for index, entry in enumerate(entries, start=1):
+        location = f"{path}, entry {index}"
+        if not isinstance(entry, dict) or entry.keys() - set(fields):
+            raise ValueError(f"{location}: use an object with id, name, base_url and intro.")
+        for field in fields:
+            if not plain_line(entry.get(field)):
+                raise ValueError(f"{location}: {field} must be one line of text.")
         house = House(**entry)
         if house.id in houses:
-            raise ValueError(f"Duplicate house id: {house.id}")
-        url = urlsplit(house.base_url)
-        allowed = url.scheme == "https" or (url.scheme == "http" and url.hostname == "127.0.0.1")
-        if (not allowed or not url.hostname or url.port == 0 or url.username is not None
-                or not re.fullmatch(r"[\x21-\x7e]+", house.base_url)
-                or any(char in house.base_url for char in "?#\\")):
-            raise ValueError(f"Use an HTTPS base URL for {house.id} (HTTP only on 127.0.0.1).")
+            raise ValueError(f"{location}: id must be unique.")
+        try:
+            url = urlsplit(house.base_url)
+            allowed = url.scheme == "https" or (url.scheme == "http" and url.hostname == "127.0.0.1")
+            valid = (allowed and url.hostname and url.port != 0 and url.username is None
+                     and re.fullmatch(r"[\x21-\x7e]+", house.base_url)
+                     and not any(char in house.base_url for char in "?#\\"))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError(f"{location}: base_url must use HTTPS (HTTP only on 127.0.0.1).")
         houses[house.id] = house
     return houses
 

@@ -83,6 +83,47 @@ before rerunning any creation command.
 
 ## 20–35 min · Stage, upload and register
 
+### Find every public origin
+
+**[Script]** Run this locally before setting `MARI_PUBLIC_ORIGIN`. The `http`
+service has both a short and a long URL. Append any other public origin to
+`PUBLIC_ORIGINS` as another comma-separated entry. Keep the scheme and host
+and omit the trailing slash. Copy the printed export into the Sprite console
+in the registration step.
+[Service URLs](https://docs.fly.io/sprites/concepts/services#find-the-urls)
+
+```sh
+URL=$(fly sprites url -o "$ORG" "$SPRITE")
+URL=${URL%/}
+HTTP_URL="https://http--${SPRITE}--default--${ORG}.sprites.app"
+PUBLIC_ORIGINS="$URL,$HTTP_URL"
+printf "export MARI_PUBLIC_ORIGIN='%s'\n" "$PUBLIC_ORIGINS"
+```
+
+### Create the model connector
+
+**[Human]** In the Fly dashboard, select your organization and open
+**Connectors** → **Add connection** → **Custom API**. The exact dashboard
+layout is unverified. Give the connection a name and enter the provider's
+OpenAI-compatible base URL, including the API version path if required
+(for example, `https://provider.example/v1`), the provider token, and where
+the provider expects the token. For bearer authentication, use the
+`Authorization` header with the `Bearer` prefix.
+
+The connector policy starts with access denied. Allow this Sprite and add
+`/chat/completions` as an allowed request path prefix. Save the connection.
+Inside the Sprite, run the following with your connection name. When
+`match` is `connected`, copy `connector.gateway_base_url` for `MARI_GATEWAY`.
+Use the base URL as returned. The app appends `/chat/completions` itself.
+[Custom API connector fields](https://docs.fly.io/sprites/api/connectors/create-a-custom-api-connector) · [Find and use connectors](https://docs.fly.io/sprites/sprites-2/connectors#find-a-connector)
+
+```sh
+CONNECTOR=mari-model
+sprite-env connectors find "$CONNECTOR"
+```
+
+### Stage and register the release
+
 **[Script] [Credit for upload]** Pick a Git commit and stage its tracked runtime
 files and installer. The staged app already includes the public bind and
 peer-header diagnostic. Run this block in your local shell.
@@ -109,15 +150,14 @@ the Sprite after verifying the exact path and the contents of the reviewed
 upload. The staging directory is renamed into place only after extraction.
 
 Export the runtime settings in the Sprite console before running the installer.
-Set `MARI_PUBLIC_ORIGIN` to the public URL's scheme and host with no path or
-trailing slash. If you publish at two addresses, set it to a comma-separated
-list such as `MARI_PUBLIC_ORIGIN=https://mari.example,https://play.example`.
-Browser POSTs carrying an `Origin` must match one of those addresses.
-When a Sprite connector is available, export `MARI_GATEWAY` with its
-`http://sprite.internal/v1/gateway/…` base and `MARI_MODEL` with the model
-name. Set `MARI_REASONING` to `none` for a model that otherwise thinks past the
-nine-second limit. The app starts with the songbook when either setting is absent. The
-connector supplies the model credential. The installer saves the non-secret
+Paste the `MARI_PUBLIC_ORIGIN` export from the public origin step. Browser
+POSTs carrying an `Origin` must match one of those addresses. Export
+`MARI_GATEWAY` with the connector's `gateway_base_url` and `MARI_MODEL` with
+the provider's model name. Set `MARI_REASONING` to `none` for a model that
+otherwise thinks past the nine-second limit. The app starts with the songbook
+when the gateway or model setting is absent. The connector supplies the model
+credential. Before replacing the service, the installer runs the app's
+startup configuration checks. It saves the non-secret
 settings as JSON in `$HOME/rhyme/state/mari.env` with mode 600 and passes them to
 the registered command. Later installs reuse that file. Exported settings take
 precedence over the saved values.
@@ -171,34 +211,59 @@ and `fly sprites console -o my-org -s dev`. It describes the in-guest
 registration as doing “the same.” The repo installer registers one endpoint
 named `http` with `--port 8080 --protocol http --restart always` and
 passes the Python command after `--`. Fly says “A service of the same name
-is replaced.” The service uses the same durable
-`$HOME/rhyme/state/visits.sqlite3` on each release. Fly documents HTTP and
+is replaced.” The default service database is the durable
+`$HOME/rhyme/state/visits.sqlite3`. Fly documents HTTP and
 `always` as the service defaults.
 [Quickstart](https://docs.fly.io/sprites/quickstart) · [Service flags and defaults](https://docs.fly.io/sprites/concepts/services#service-options) · [Replacement behavior](https://docs.fly.io/flyctl/cmd/fly_sprites_services_register) · [Disks](https://docs.fly.io/sprites)
 
 ## 35–55 min · Publish, verify and measure
 
-**[Human]** Approve unauthenticated access to the game and a synthetic visit.
-Public callers can read and add game state through its API. Use a disposable
-demo database and close any active browser and terminal sessions before the
+**[Human]** Approve unauthenticated access to the game and the synthetic
+visits. Public callers can read and add game state through its API. If the
+game is already public, schedule a test window before switching databases.
+
+**[Script]** Open a Sprite console. Inside, register the same release against
+a fresh disposable database and keep the printed directory for cleanup.
+`MARI_DB` applies to this registration only. Exit the console before the
 idle test.
 
-**[Script] [Credit for public traffic and measurement]** Get the exact short
-URL from Fly and make it public. The short URL and the long URL for `http`
-both open. Check that the service has the expected command and endpoint.
-Open the configured origin in a signed-out browser, then close the tab.
-The curl checks cover liveness and the horse and brain summary.
-
 ```sh
-URL=$(fly sprites url -o "$ORG" "$SPRITE")
-fly sprites services status -o "$ORG" "$SPRITE" http
-fly sprites config update -o "$ORG" "$SPRITE" --url-auth public
-curl -fsS "${URL%/}/healthz"
-curl -fsS "${URL%/}/api/horse"
+RELEASE=paste-the-commit-id-here
+(
+    set -eu
+    measure_dir=$(mktemp -d "$HOME/rhyme/state/.measure.XXXXXX")
+    MARI_DB="$measure_dir/visits.sqlite3" sh "$HOME/rhyme/releases/$RELEASE/deploy/install.sh"
+    printf 'Measurement directory: %s\n' "$measure_dir"
+)
 ```
 
-Fly says `url` “prints it” and the status command shows the service's
-“runtime state.” Its public setting uses `--url-auth public`.
+**[Script] [Credit for public traffic and measurement]** Make the game public
+and check the service command and endpoint. Use the `URL` and
+`PUBLIC_ORIGINS` variables from the public origin step. Check that every URL
+accepts a visit POST with its own `Origin` header and returns HTTP 201.
+
+```sh
+fly sprites services status -o "$ORG" "$SPRITE" http
+fly sprites config update -o "$ORG" "$SPRITE" --url-auth public
+curl -fsS "$URL/healthz"
+curl -fsS "$URL/api/horse"
+(
+    set -f
+    : "${PUBLIC_ORIGINS:?Find the public origins first}"
+    IFS=,
+    failed=0
+    for origin in $PUBLIC_ORIGINS; do
+        code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Origin: $origin" \
+            -H 'Content-Type: application/json' --data '{}' "$origin/api/visits") || code=transport_error
+        printf '%s %s\n' "$origin" "$code"
+        [ "$code" = 201 ] || failed=1
+    done
+    exit "$failed"
+)
+```
+
+Open one of the checked addresses in a signed-out browser and close its tab
+before the measurement. Fly's public setting uses `--url-auth public`.
 [Service URLs](https://docs.fly.io/sprites/concepts/services) · [Service status](https://docs.fly.io/flyctl/cmd/fly_sprites_services_status) · [Public URL](https://docs.fly.io/sprites/quickstart#put-a-web-page-online)
 
 **[Script] [Credit]** In one local command, collect all five results. The
@@ -232,6 +297,36 @@ Any error or omitted check yields exit 1 and a report. For the restart command,
 Fly documents “releases the runtime but keeps the filesystem” and that the
 next request can wake the Sprite.
 [Sleep, wake and stop](https://docs.fly.io/sprites/concepts/lifecycle) · [URL request limits](https://docs.fly.io/sprites/sprites-2/overview#limits)
+
+**[Script] [Credit]** Verify the connector with a real turn while the test
+database is registered. Run this locally before and after getting an
+AI-written song in the browser. Sing an accepted rhyme on round one or two
+and look for “Mari made this up just now.” Confirm that `lines_written`
+increases and `last_ok_at` changes to a new timestamp.
+
+```sh
+curl -fsS "$URL/api/horse" | python3 -c '
+import json, sys
+brain = json.load(sys.stdin)["brain"]
+print(brain["lines_written"], brain["last_ok_at"])
+'
+```
+
+**[Script] [Credit]** Restore the production database after the checks,
+including after a failed or interrupted measurement. Reopen a Sprite console,
+set `RELEASE` to the staged commit ID and run the installer without the
+temporary database override.
+
+```sh
+RELEASE=paste-the-commit-id-here
+unset MARI_DB
+sh "$HOME/rhyme/releases/$RELEASE/deploy/install.sh"
+sprite-env service status http
+```
+
+Confirm the service command uses `$HOME/rhyme/state/visits.sqlite3` and check
+`/healthz` from outside the Sprite. Once the service is back on the
+production database, remove the exact measurement directory printed earlier.
 
 ## Put a house on Mari’s list
 
@@ -304,6 +399,16 @@ Fly shows `checkpoint create` with `--comment` and `fly sprites restore`
 with a checkpoint ID. It says “Anything written since the checkpoint is gone.”
 The services guide lists `fly sprites services restart`.
 [Checkpoint and restore](https://docs.fly.io/sprites/concepts/checkpoints#restore-a-sprite) · [Service options](https://docs.fly.io/sprites/concepts/services#service-options)
+
+## Recover from a corrupt database
+
+When SQLite reports corruption at startup, the game moves the original file
+beside the active database as `visits.sqlite3.corrupt-<id>`, moves any
+remaining SQLite journal files with it, and starts with an empty database.
+The service log records the original path and the preserved path on one line.
+Locks, permission errors and other open failures leave the database path in
+place and fail startup. Use `sprite-env service logs http` to find the saved
+path and remove that file and any companions with the same ID after inspection.
 
 ## Close, stop, or delete
 

@@ -115,13 +115,18 @@ class ChatRequest:
             return ""
 
 
+def gateway_path(base):
+    gateway = GATEWAY.fullmatch(base)
+    if gateway and {".", ".."}.isdisjoint(gateway[1].split("/")):
+        return gateway[1] + "/chat/completions"
+    return None
+
+
 class Brain:
     def __init__(self, max_workers):
-        gateway = GATEWAY.fullmatch(os.environ.get("MARI_GATEWAY", "").strip())
+        gateway = os.environ.get("MARI_GATEWAY", "").strip()
         model = os.environ.get("MARI_MODEL", "").strip()
-        self.path = None
-        if gateway and model and {".", ".."}.isdisjoint(gateway[1].split("/")):
-            self.path = gateway[1] + "/chat/completions"
+        self.path = gateway_path(gateway) if model else None
         self.model = model if self.path else None
         # Some models think past the deadline unless told not to.
         reasoning = os.environ.get("MARI_REASONING", "").strip()

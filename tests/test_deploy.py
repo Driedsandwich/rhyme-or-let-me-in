@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -175,6 +176,16 @@ class MeasureTests(unittest.TestCase):
 
 
 class InstallTests(unittest.TestCase):
+    @staticmethod
+    def stage(release):
+        for folder in ("deploy", "static", "data"):
+            (release / folder).mkdir(parents=True, exist_ok=True)
+        for relative in ("play.py", "static/index.html", "data/bank.json", "data/cmudict.dict",
+                         "data/houses.json", "deploy/install.sh"):
+            shutil.copyfile(ROOT / relative, release / relative)
+        shutil.copytree(ROOT / "mari", release / "mari", ignore=shutil.ignore_patterns("__pycache__"))
+        return release / "deploy/install.sh"
+
     def test_shell_syntax(self):
         subprocess.run(["sh", "-n", str(INSTALL)], check=True, timeout=5)
 
@@ -182,14 +193,7 @@ class InstallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             release = root / "staged release"
-            (release / "deploy").mkdir(parents=True)
-            installer = release / "deploy" / "install.sh"
-            installer.write_bytes(INSTALL.read_bytes())
-            for relative in ("play.py", "mari/__init__.py", "static/index.html",
-                             "data/bank.json", "data/cmudict.dict"):
-                target = release / relative
-                target.parent.mkdir(exist_ok=True)
-                target.touch()
+            installer = self.stage(release)
             bin_dir = root / "bin"
             bin_dir.mkdir()
             self.add_fake(bin_dir / "python3", """                printf 'fake-secret-from-python\n' >&2
@@ -238,11 +242,7 @@ class InstallTests(unittest.TestCase):
             home = root / "home"
             releases = [root / name for name in ("old release", "new release")]
             for release in releases:
-                for relative in ("play.py", "mari/__init__.py", "static/index.html", "data/bank.json",
-                                 "data/cmudict.dict", "deploy/install.sh"):
-                    target = release / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(INSTALL.read_bytes() if relative == "deploy/install.sh" else b"")
+                self.stage(release)
             base = {"HOME": str(home), "PATH": f"{bin_dir}:{os.environ['PATH']}"}
             marker = root / "executed"
             value = f"""a "quoted" model 'name' $(touch '{marker}')\n  """
@@ -271,15 +271,110 @@ class InstallTests(unittest.TestCase):
             self.assertIn(f"MARI_MODEL={value}", args)
             self.assertIn("MARI_REASONING=", args)
 
-            for damaged in ("[]", '{"MARI_DAILY_VISITS": null}', '{"MARI_MODEL"'):
+            manifest = (home / "http.args").read_bytes()
+            saved = settings.read_bytes()
+
+            def rejected(field, **overrides):
+                before = settings.read_bytes()
+                result = subprocess.run(["sh", str(releases[1] / "deploy/install.sh")],
+                                        env={**base, **overrides}, capture_output=True, timeout=5)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(os.fsencode(settings), result.stderr)
+                self.assertIn(field.encode(), result.stderr)
+                self.assertNotIn(b"test-secret", result.stderr)
+                self.assertEqual((home / "http.args").read_bytes(), manifest)
+                self.assertEqual(settings.read_bytes(), before)
+
+            for damaged, field in (
+                (b"[]", "JSON object"), (b'{"MARI_DAILY_VISITS": null}', "MARI_DAILY_VISITS"),
+                (b'{"MARI_MODEL"', "line 1"), (b"\xff", "UTF-8"),
+                (br'{"MARI_MODEL":"test-secret\u0000"}', "MARI_MODEL"),
+                (br'{"MARI_MODEL":"test-secret\ud800"}', "MARI_MODEL"),
+            ):
                 with self.subTest(damaged=damaged):
-                    settings.write_text(damaged)
-                    (home / "http.args").unlink(missing_ok=True)
-                    result = subprocess.run(["sh", str(releases[1] / "deploy/install.sh")],
-                                            env=base, capture_output=True, timeout=5)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertFalse((home / "http.args").exists())
-                    self.assertEqual(settings.read_text(), damaged)
+                    settings.write_bytes(damaged)
+                    rejected(field)
+            settings.write_bytes(saved)
+            for field, value in (("MARI_PUBLIC_ORIGIN", "https://example.test/test-secret"),
+                                 ("MARI_DAILY_VISITS", "test-secret"), ("MARI_MAX_CONNECTIONS", "0"),
+                                 ("MARI_GATEWAY", "https://example.test/test-secret")):
+                with self.subTest(field=field):
+                    rejected(field, **{field: value})
+                    startup = subprocess.run([sys.executable, str(releases[1] / "play.py")],
+                                             env={**base, field: value}, capture_output=True, timeout=5)
+                    self.assertEqual(startup.returncode, 2)
+                    self.assertIn(field.encode(), startup.stderr)
+                    self.assertNotIn(b"test-secret", startup.stderr)
+            settings.write_text('{"MARI_DAILY_VISITS": "-1"}')
+            rejected("MARI_DAILY_VISITS")
+
+    def test_measurement_database_registration_and_return_to_production(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installer = self.stage(root / "release")
+            home = root / "home"
+            state = home / "rhyme" / "state"
+            production = state / "visits.sqlite3"
+            measurement = state / "disposable trial" / "visits.sqlite3"
+            measurement.parent.mkdir(parents=True)
+            production.write_bytes(b"reserved production content")
+            args = root / "service-arguments"
+            self.add_fake(root / "sprite-env", """\
+                printf '%s\\0' "$@" > "$TEST_SERVICE_ARGS"
+            """)
+            env = {"HOME": str(home), "PATH": f"{root}:{os.environ['PATH']}",
+                   "TEST_SERVICE_ARGS": str(args), "MARI_PUBLIC_ORIGIN": "https://mari.example"}
+            for overrides, expected in (({"MARI_DB": str(measurement)}, measurement), ({}, production)):
+                result = subprocess.run(["sh", str(installer)], env={**env, **overrides},
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(args.read_bytes().decode().split("\0")[-3:], ["--db", str(expected), ""])
+                self.assertEqual(production.read_bytes(), b"reserved production content")
+                self.assertEqual(json.loads((state / "mari.env").read_text()),
+                                 {"MARI_PUBLIC_ORIGIN": "https://mari.example"})
+
+    def test_startup_configuration_check_does_not_create_a_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "unused.sqlite3"
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "play.py"), "--check-config", "--db", str(database)],
+                env={"MARI_PUBLIC_ORIGIN": "https://mari.example,https://play.example"},
+                capture_output=True, text=True, timeout=5,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(database.exists())
+
+    def test_public_origin_probe_checks_every_address_and_requires_201(self):
+        docs = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
+        self.assertLess(docs.index("### Find every public origin"), docs.index("### Stage and register"))
+        publish = next(block for block in docs.split("```") if "code=$(curl" in block)
+        probe = publish[publish.index("\n(\n"):]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "requests"
+            self.add_fake(root / "curl", """\
+                test "$6" = "-H" && test "$9" = "Content-Type: application/json" &&
+                    test "${10}" = "--data" && test "${11}" = "{}" || exit 1
+                origin=${12%/api/visits}
+                test "$7" = "Origin: $origin" && test "${12}" = "$origin/api/visits" || exit 1
+                printf '%s\\n' "$origin" >> "$TEST_REQUESTS"
+                if [ "$origin" = "https://long.example" ]; then
+                    printf '%s' "$TEST_LONG_STATUS"
+                else
+                    printf '201'
+                fi
+            """)
+            env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "TEST_REQUESTS": str(log),
+                   "PUBLIC_ORIGINS": "https://short.example,https://long.example,https://custom.example"}
+            for status, code in (("201", 0), ("403", 1)):
+                with self.subTest(status=status):
+                    log.write_text("")
+                    result = subprocess.run(["sh", "-c", probe], env={**env, "TEST_LONG_STATUS": status},
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                    self.assertEqual(log.read_text().splitlines(), env["PUBLIC_ORIGINS"].split(","))
+                    self.assertIn(f"https://long.example {status}", result.stdout)
 
     @staticmethod
     def add_fake(path, body):

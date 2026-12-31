@@ -13,6 +13,7 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const sessionKey = "mari-visit";
 let visit;
 let busy = false;
+let resumeOnIdle = false;
 let knockTimer;
 let plateTimer;
 const cakeBiteTime = 1100;
@@ -28,6 +29,9 @@ async function request(path, method = "GET", data) {
   if (!response.ok) {
     const error = new Error(result.error.message);
     error.status = response.status;
+    error.code = result.error.code;
+    error.retryAfter = response.headers.get("Retry-After");
+    error.visitId = result.error.visit_id;
     throw error;
   }
   return result;
@@ -48,6 +52,44 @@ function announce(text, tone = "", verse) {
     song.className = "sr-only";
     song.textContent = ` ${verse.line1} ${verse.line2}`;
     feedbackBox.append(song);
+  }
+}
+
+function showWriting(writing) {
+  if (writing) {
+    door.dataset.thinking = "true";
+    byId("verse").setAttribute("aria-busy", "true");
+    announce("Mari is writing the next song…");
+  } else {
+    delete door.dataset.thinking;
+    byId("verse").removeAttribute("aria-busy");
+  }
+}
+
+async function watchWriting(current) {
+  showWriting(true);
+  try {
+    const path = `/api/visits/${current.id}`;
+    while (current.writing_next_verse) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      try {
+        current = await request(path);
+      } catch (error) {
+        if (error.status && error.status < 500 && error.status !== 429) throw error;
+      }
+    }
+    render(current);
+    announce("");
+  } finally {
+    showWriting(false);
+  }
+}
+
+function finishOperation() {
+  setBusy(false);
+  if (resumeOnIdle) {
+    resumeOnIdle = false;
+    start(true);
   }
 }
 
@@ -103,6 +145,18 @@ function renderRhymeHelp(current) {
   if (hintsBox.textContent !== words) hintsBox.textContent = words;
 }
 
+function renderExcuse(current) {
+  const quote = byId("verse-excuse");
+  const line = current.state !== "over" && current.verse.source === "model" && current.answers.at(-1);
+  quote.hidden = !line;
+  quote.textContent = "";
+  if (line) {
+    const characters = Array.from(line.replace(/\s+/g, " "));
+    const excerpt = characters.length > 72 ? `${characters.slice(0, 71).join("").trimEnd()}…` : line;
+    quote.textContent = `You said “${excerpt}”`;
+  }
+}
+
 let shownOrnaments = 0;
 let shownOrnamentIds = [];
 
@@ -142,6 +196,7 @@ function render(current, animate = false) {
   byId("model-note").hidden = !current.horse.brain.configured;
   door.classList.toggle("horse-nearer", current.events.some((event) => event.kind === "stumble"));
   renderHorse(current.horse, inside, entering, current.award);
+  renderExcuse(current);
 
   if (over) {
     renderOutcome(current, entering, animate && !reducedMotion.matches);
@@ -158,7 +213,7 @@ function render(current, animate = false) {
   const rhymeWord = document.createElement("strong");
   rhymeWord.textContent = `“${target}”`;
   byId("rule").replaceChildren(
-    "Sing back one line that rhymes with ", rhymeWord, ". Any excuse will do. Three rhymes bolt the door; two misses and she’s in."
+    "Use at least four words. End on a rhyme for ", rhymeWord, ". Three rhymes bolt the door. Two misses and she's in."
   );
   renderRhymeHelp(current);
 }
@@ -212,10 +267,10 @@ function showResult(current, target) {
 
   if (current.state === "over") {
     const title = byId("outcome-title").textContent;
-    const award = current.award ? ` She added a ${current.award.name}.` : "";
     if (current.outcome === "came_in") {
-      text = `${title}${award}`;
-      if (result?.kind === "stumble") text += ` Next visit: ${result.help}`;
+      const award = current.award ? `She added a ${current.award.name}.` : "";
+      const help = result?.kind === "stumble" ? `Next visit: ${result.help}` : "";
+      text = [award, help].filter(Boolean).join(" ");
     } else {
       text = [title, text].filter(Boolean).join(" ");
     }
@@ -234,11 +289,12 @@ async function start(resume = false) {
   announce("");
   feedbackBox.classList.remove("sr-only");
   hintsBox.textContent = "";
-  answerInput.value = "";
+  if (!resume) answerInput.value = "";
   try {
     let saved;
     if (resume) {
       try { saved = sessionStorage.getItem(sessionKey); } catch {}
+      saved ||= visit?.id;
     }
     let current;
     if (saved) {
@@ -251,14 +307,14 @@ async function start(resume = false) {
     const fresh = !current;
     if (fresh) current = await request("/api/visits", "POST");
     try { sessionStorage.setItem(sessionKey, current.id); } catch {}
-    await horseArtReady;
     render(current);
     if (fresh) {
       startKnock();
       if (!resume) answerInput.focus();
     } else {
       openPeephole();
-      if (current.outcome === "expired") announce("Mari wandered off. Start another visit.");
+      if (current.writing_next_verse) await watchWriting(current);
+      if (visit.outcome === "expired") announce("Mari wandered off. Start another visit.");
     }
   } catch (error) {
     openPeephole();
@@ -270,7 +326,7 @@ async function start(resume = false) {
     again.textContent = "Try again";
     announce(error.status ? error.message : "Reload or try knocking again.", "stumble");
   } finally {
-    setBusy(false);
+    finishOperation();
   }
 }
 
@@ -278,11 +334,7 @@ async function act(action, data) {
   if (busy || visit?.state !== "awaiting_answer") return;
   setBusy(true);
   const thinking = action === "answer" && visit.horse.brain.configured;
-  if (thinking) {
-    door.dataset.thinking = "true";
-    byId("verse").setAttribute("aria-busy", "true");
-    announce("Mari is thinking…");
-  }
+  if (thinking) showWriting(true);
   const {id, verse: {target}} = visit;
   try {
     const current = await request(`/api/visits/${id}/${action}`, "POST", {
@@ -305,6 +357,10 @@ async function act(action, data) {
     if (error.status === 409) {
       try {
         render(await request(`/api/visits/${id}`));
+        if (visit.writing_next_verse) {
+          await watchWriting(visit);
+          return;
+        }
         if (visit.state === "over") again.focus();
       } catch {
         announce("Reload to check the visit.", "stumble");
@@ -313,11 +369,8 @@ async function act(action, data) {
     }
     announce(error.status ? error.message : "Try again or reload to check the visit.", "stumble");
   } finally {
-    if (thinking) {
-      delete door.dataset.thinking;
-      byId("verse").removeAttribute("aria-busy");
-    }
-    setBusy(false);
+    if (thinking) showWriting(false);
+    finishOperation();
   }
 }
 
@@ -335,6 +388,11 @@ byId("hint").addEventListener("click", () => act("hint"));
 byId("let-in").addEventListener("click", () => act("let-in"));
 skip.addEventListener("click", () => openPeephole(true));
 again.addEventListener("click", () => start());
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  if (busy) resumeOnIdle = true;
+  else start(true);
+});
 reducedMotion.addEventListener("change", () => {
   if (!reducedMotion.matches) return;
   if (door.dataset.scene === "arriving") openPeephole(document.activeElement === skip);

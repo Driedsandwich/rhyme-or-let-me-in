@@ -31,7 +31,8 @@ python3 -B "$release/play.py" --help ||
     fail "The staged app cannot start."
 mkdir -p -- "$state" || fail "Cannot prepare the SQLite directory."
 
-python3 -B - "$state" "$release" <<'PY' ||
+status=0
+python3 -B - "$state" "$release" <<'PY' || status=$?
 import json
 import os
 from pathlib import Path
@@ -46,17 +47,50 @@ names = (
     "MARI_DAILY_CALLS", "MARI_MAX_CONNECTIONS", "MARI_POSTS_PER_MINUTE",
     "MARI_DAILY_VISITS", "MARI_HOUSE_COOLDOWN_SECONDS", "MARI_DAILY_HOUSE_VISITS",
 )
+
+
+def config_error(message):
+    with os.fdopen(3, "w") as diagnostics:
+        print(f"{settings_path}: {message}", file=diagnostics)
+    sys.exit(2)
+
+
 try:
     saved = json.loads(settings_path.read_text(encoding="utf-8"))
 except FileNotFoundError:
     saved = {}
-if not isinstance(saved, dict) or not all(isinstance(value, str) for value in saved.values()):
-    sys.exit(f"The saved settings in {settings_path} are damaged. Fix or remove that file.")
+except json.JSONDecodeError as error:
+    config_error(f"Invalid JSON at line {error.lineno}, column {error.colno}.")
+except (OSError, ValueError, RecursionError):
+    config_error("The settings must be readable UTF-8 JSON.")
+if not isinstance(saved, dict):
+    config_error("The settings must be a JSON object.")
+for name, value in saved.items():
+    field = name if name in names else "A setting"
+    if not isinstance(value, str) or "\0" in value:
+        config_error(f"{field} must be a string without NUL characters.")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        config_error(f"{field} must contain valid Unicode text.")
 settings = {name: os.environ[name] if name in os.environ else saved[name]
             for name in names if name in os.environ or name in saved}
 
+# Use the staged app's startup validation with the exact effective settings.
+os.environ.update(settings)
+sys.path.insert(0, str(release))
+from play import check_config
+
+try:
+    check_config()
+except ValueError as error:
+    config_error(str(error))
+
+database = Path(os.environ.get("MARI_DB") or state / "visits.sqlite3")
+if not database.is_absolute() or not database.parent.is_dir() or database.is_dir():
+    config_error("MARI_DB needs an absolute database file path in an existing directory.")
 command = ["python3", "-B", str(release / "play.py"), "--host", "0.0.0.0",
-           "--port", "8080", "--db", str(state / "visits.sqlite3")]
+           "--port", "8080", "--db", str(database)]
 if settings:
     command = ["env", *(f"{name}={value}" for name, value in settings.items()), *command]
 subprocess.run(["sprite-env", "service", "register", "http", "--port", "8080",
@@ -72,4 +106,8 @@ try:
 finally:
     temporary.unlink(missing_ok=True)
 PY
-    fail "Service registration failed. Check the Sprite service status."
+case "$status" in
+    0) ;;
+    2) exit 1 ;;
+    *) fail "Service registration failed. Check the Sprite service status." ;;
+esac

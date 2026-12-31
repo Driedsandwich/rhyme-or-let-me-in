@@ -23,7 +23,7 @@ PROMPT = (
 )
 VOICES = (
     ({"kettle", "tea", "cup"}, (
-        "Hush, love, the kettle is dreaming of {}.", "The good china is reserved for {}.",
+        "Hush, love, the kettle is dreaming of {}.", "We only open up for the password ‘{}’.",
         "Our jam jar has a label that says {}.",
     )),
     ({"committee", "register", "council"}, (

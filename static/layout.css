@@ -171,7 +171,7 @@ body[data-empty="true"] .plate::before { opacity: 0; }
 .answer-row .button { padding-inline: clamp(12px, 2vw, 24px); }
 
 .actions { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 3px; }
-.quiet-button { padding: 4px 0; min-height: 38px; }
+.quiet-button { padding: 4px 8px; min-height: 44px; }
 .hint-words:not(:empty) { padding: 6px 8px; margin: 2px 0 5px; }
 .feedback:not(:empty) { margin: 8px 0 1px; padding: 9px 12px; }
 
@@ -212,8 +212,6 @@ body[data-scene="inside"] :is(.portal-opening, .portal-braid, .tail-snag) { visi
 .entering .puppet { animation: pin-wiggle 440ms 1660ms ease-in-out; }
 .entering .crumbs i { animation: crumbs 520ms 1030ms ease-out both; }
 body[data-scene="away"] :is(.visitor, .tail-snag) { visibility: hidden; }
-.departing .visitor { animation: walk-off 870ms ease-in both; }
-.departing .tail-snag { animation: pull-free 1180ms ease-in-out both; }
 
 @keyframes knock {
   0%, 46%, 100% { translate: 0; }
@@ -265,20 +263,6 @@ body[data-scene="away"] :is(.visitor, .tail-snag) { visibility: hidden; }
   0% { opacity: 0; translate: 0; }
   35% { opacity: 1; translate: var(--crumb-x) var(--crumb-y); }
   100% { opacity: 0; translate: var(--crumb-x) 17px; }
-}
-@keyframes walk-off {
-  0% { visibility: visible; transform: none; }
-  24% { transform: translateX(-8%) translateY(2%) rotate(-7deg); }
-  46% { transform: translateX(-43%) translateY(-2%) rotate(-14deg); opacity: 1; }
-  68% { transform: translateX(-83%) translateY(2%) rotate(-9deg); }
-  100% { visibility: hidden; transform: translateX(-138%) rotate(-13deg); opacity: 0; }
-}
-@keyframes pull-free {
-  0% { visibility: visible; transform: none; }
-  48% { transform: skewX(-22deg) rotate(21deg); }
-  67% { transform: skewX(-30deg) scaleY(1.14) rotate(38deg); opacity: 1; }
-  79% { transform: translateX(-110%) rotate(64deg); }
-  100% { visibility: hidden; transform: translateX(-730%) translateY(-40%) rotate(118deg); opacity: 0; }
 }
 @keyframes pin-on {
   from { opacity: 0; transform: translate(-48%, 480%) rotate(-35deg) scale(.65); }

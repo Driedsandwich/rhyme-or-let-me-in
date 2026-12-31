@@ -120,6 +120,23 @@
     await poll();
   }
 
+  async function showCooldown(house, error) {
+    let id = error.visitId;
+    if (id == null) {
+      const history = await request(endpoint).catch(() => null);
+      id = history?.visits.find((visit) => visit.house.id === house.id && visit.outcome)?.id;
+    }
+    if (id != null) {
+      showVisit(id, house.name);
+      feedback.textContent = `${house.name} is resting. Watch Mari's last visit.`;
+    } else {
+      const minutes = Math.ceil(Number(error.retryAfter) / 60);
+      const retry = minutes > 0 && Number.isFinite(minutes)
+        ? ` Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.` : "";
+      feedback.textContent = `${house.name} is resting.${retry}`;
+    }
+  }
+
   select.addEventListener("change", () => {
     byId("night-intro").textContent = houses.find((house) => house.id === select.value).intro;
   });
@@ -135,7 +152,8 @@
       const {visits} = await request(endpoint);
       showHistory(visits);
     } catch (error) {
-      feedback.textContent = error.status ? error.message : "Try sending Mari again.";
+      if (error.code === "house_cooldown") await showCooldown(house, error);
+      else feedback.textContent = error.status ? error.message : "Try sending Mari again.";
     } finally {
       send.disabled = false;
     }

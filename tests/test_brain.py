@@ -295,6 +295,7 @@ class GatewayTests(unittest.TestCase):
         self.gateway.plan = wait
         visit = self.new()
         path = f"/api/visits/{visit['id']}"
+        self.assertFalse(visit["writing_next_verse"])
         with ThreadPoolExecutor(2) as runner:
             pending = runner.submit(self.answer, visit)
             try:
@@ -309,7 +310,9 @@ class GatewayTests(unittest.TestCase):
                     record = json.loads(encoded)
                     record["match"]["last_at"] -= 601
                     db.execute("UPDATE visits SET record = ? WHERE id = ?", (json.dumps(record), visit["id"]))
-                self.assertIsNone(self.request("GET", path)[1]["outcome"])
+                status, waiting = self.request("GET", path)
+                self.assertEqual((status, waiting["round"], waiting["outcome"]), (200, 1, None))
+                self.assertTrue(waiting["writing_next_verse"])
                 with self.app.store.write() as db:
                     self.app.store.expire_abandoned(db, time.time())
                     self.assertIsNone(db.execute("SELECT outcome FROM visits WHERE id = ?",
@@ -319,6 +322,9 @@ class GatewayTests(unittest.TestCase):
                 release.set()
             status, next_turn = pending.result(timeout=2)
         self.assertEqual((status, next_turn["verse"]["source"]), (200, "model"))
+        self.assertFalse(next_turn["writing_next_verse"])
+        status, latest = self.request("GET", path)
+        self.assertEqual((status, latest["round"], latest["writing_next_verse"]), (200, 2, False))
         self.assertEqual((self.stats()["calls_today"], self.stats()["lines_written"]), (1, 1))
 
     def test_model_exception_releases_the_pending_turn(self):

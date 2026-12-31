@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from mari import rhyme
+from mari import door, rhyme
 from house import HouseServer
 from play import ApiError, HouseVisits, PlayServer, ROOT, VisitStore
 
@@ -90,6 +90,32 @@ class PublicTests(unittest.TestCase):
         os.environ["MARI_PUBLIC_ORIGIN"] = "https://mari.example/play"
         with self.assertRaisesRegex(ValueError, "MARI_PUBLIC_ORIGIN"):
             self.start()
+
+    def test_house_cooldown_points_to_latest_completed_visit_beyond_recent_history(self):
+        self.start()
+        self.server.house_visits.houses["kettle"] = door.House(
+            "kettle", "The Kettle", "http://127.0.0.1:8080", "A light is on.")
+        stamp = time.time() - 30
+        record = json.dumps({"events": [{"kind": "knock"}], "reason": None})
+        rows = [
+            ("kettle" if index < 2 else "other", "The Kettle" if index < 2 else "Other",
+             "2000-01-01", stamp + index, stamp + index + 1, "turned_away", record)
+            for index in range(13)
+        ]
+        with self.server.store.write() as db:
+            db.executemany("""
+                INSERT INTO house_visits (house_id, house_name, day, started_at, finished_at, outcome, record)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, rows)
+        _, _, history = self.request("GET", "/api/house-visits")
+        self.assertTrue(all(visit["house"]["id"] == "other" for visit in history["visits"]))
+        status, headers, payload = self.request("POST", "/api/house-visits", body='{"house":"kettle"}')
+        self.assertEqual((status, payload["error"]["code"], payload["error"]["visit_id"]),
+                         (429, "house_cooldown", 2))
+        self.assertGreater(int(headers["Retry-After"]), 0)
+        status, _, visit = self.request("GET", "/api/house-visits/2")
+        self.assertEqual((status, visit["house"]["name"], visit["outcome"]),
+                         (200, "The Kettle", "turned_away"))
 
     def test_post_limit_spans_all_post_routes_and_resets_after_a_minute(self):
         os.environ["MARI_POSTS_PER_MINUTE"] = "2"

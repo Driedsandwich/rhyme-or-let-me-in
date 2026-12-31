@@ -56,17 +56,6 @@ html { scrollbar-gutter: stable; }
   font-weight: 750;
 }
 
-.recording-picker select {
-  min-width: 0;
-  min-height: 44px;
-  padding: 4px 8px;
-  border: 1px solid var(--edge);
-  border-radius: 7px;
-  background: var(--field);
-  color: var(--ink);
-  font: inherit;
-}
-
 .replay-buttons {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -74,11 +63,7 @@ html { scrollbar-gutter: stable; }
 }
 
 .replay-buttons .button { padding-inline: 9px; font-size: .875rem; }
-.replay-buttons .button[aria-disabled="true"] {
-  color: var(--muted-ink);
-  background: var(--panel);
-  cursor: default;
-}
+.replay-buttons .button[aria-disabled="true"] { cursor: default; }
 
 #step-counter {
   margin-left: auto;
@@ -126,4 +111,9 @@ body[data-playing="false"]:not(.entering) .plate::after { transition: none; }
   .recording-picker select { width: 100%; }
   #step-counter { grid-area: 1 / 2; }
   .replay-buttons { grid-column: 1 / -1; }
+}
+
+@media (max-width: 480px) {
+  .replay-controls { grid-template-columns: minmax(0, 1fr); }
+  #step-counter { grid-area: auto; }
 }

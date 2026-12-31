@@ -11,6 +11,11 @@
   --lime: #c9fa56;
   --focus: #eef8ff;
   --shadow: #03080ed9;
+  --ticket-ink: #271024;
+  --ticket-paper: #fff0a7;
+  --ticket-pink: #ff82c2;
+  --ticket-edge: #8a2a60;
+  --ticket-shadow: 0 2px 0 var(--ticket-edge), 0 4px 5px var(--shadow);
 
   --art-door: url("door.webp");
   --art-room: url("parlour.webp");
@@ -74,6 +79,9 @@ body[data-scene="inside"] .masthead h1 {
 
 .stage {
   --portal-size: clamp(275px, min(49vw, calc(100svh - 284px)), 526px);
+  --shelf-margin: 15px;
+  --shelf-gap: 6px;
+  --plate-label-height: calc(.8rem * 1.4 + 12px);
   gap: clamp(9px, 2.2vw, 32px);
   margin: 9px auto 4px;
 }
@@ -99,21 +107,67 @@ body[data-scene="inside"] .masthead h1 {
   clip-path: polygon(-14% -16%, 114% -16%, 114% 66%, 97% 77%, 83% 90%, 66% 97%, 50% 101%, 34% 97%, 17% 90%, 3% 77%, -14% 66%);
 }
 .visitor { top: -3%; width: 94%; aspect-ratio: 1; }
+/* Only a win leaves all three bolts set, including when motion is off. */
+body[data-scene="away"] .stage:has(.bolt:last-child.is-set) {
+  --look-back: translate(-19%, 26%) perspective(360px) rotateY(-14deg) rotate(12deg) scale(.38);
+  --night-light: brightness(.78) saturate(.84);
+}
+body[data-scene="away"] .stage:has(.bolt:last-child.is-set) .visitor-space {
+  clip-path: circle(39% at 50% 50%);
+}
+body[data-scene="away"] .stage:has(.bolt:last-child.is-set) .visitor {
+  visibility: visible;
+  transform: var(--look-back);
+  filter: var(--night-light);
+  transition: none;
+}
+body[data-scene="away"] .stage:has(.bolt:last-child.is-set) .portal::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  inset: 82% auto auto 57%;
+  width: 23%;
+  height: 14%;
+  background:
+    url("ornaments/purple-star.webp") 89% 18% / 37% auto no-repeat,
+    url("ornaments/lime-tassel.webp") 30% 50% / 51% auto no-repeat;
+  transform: rotate(-17deg);
+  filter: drop-shadow(0 3px 2px #020610);
+  pointer-events: none;
+}
+.departing .visitor { animation: look-back 1500ms ease-in-out both; }
+.departing .portal::after { animation: drop-tinsel 520ms 330ms ease-out both; }
+@keyframes look-back {
+  0% { transform: none; filter: none; }
+  19% { transform: translate(3%, 4%) rotate(-9deg) scale(.91); }
+  42% { transform: translate(-10%, 16%) perspective(360px) rotateY(-53deg) rotate(-11deg) scale(.59); }
+  72% { transform: translate(-19%, 24%) perspective(360px) rotateY(-62deg) rotate(-4deg) scale(.39); }
+  100% { transform: var(--look-back); filter: var(--night-light); }
+}
+@keyframes drop-tinsel {
+  0% { opacity: 0; translate: -22% -150%; rotate: -40deg; }
+  38% { opacity: 1; translate: 0 9%; rotate: 8deg; }
+  68% { translate: 0 -12%; rotate: -4deg; }
+  100% { translate: 0; rotate: 0deg; }
+}
 body[data-scene="waiting"].horse-nearer .visitor { transform: translateY(1.5%) scale(1.06); }
 body[data-scene="inside"] .visitor-space {
   grid-area: treats;
+  container-type: inline-size;
   inset: 0;
   width: auto;
   aspect-ratio: auto;
   translate: none;
   clip-path: none;
 }
-/* The muzzle sits about a tenth of the way across the sprite. Anchor it to the plate's right rim. */
+/* Both stages share the shelf and rim offsets, even when their portals differ in size. */
 body[data-scene="inside"] .visitor {
-  inset: auto auto 78px calc(50% + min(36%, 63px));
+  --muzzle-bottom: calc(var(--shelf-margin) + var(--shelf-gap) + var(--plate-label-height)
+    + min(29.5cqw, 51px));
+  inset: auto auto var(--muzzle-bottom) calc(50% + min(36cqw, 62px));
   width: auto;
-  height: 83%;
-  translate: -9% 0;
+  height: min(83%, calc(100% - var(--muzzle-bottom) + 4px));
+  translate: -10% 1.6%;
   transition: none;
 }
 body[data-scene="inside"] .visitor::before {
@@ -258,7 +312,16 @@ body[data-scene="waiting"] .horse-bell { animation-name: bauble-swing; }
 .bolt.is-set .bolt-pin { transform: none; }
 .bolt.is-set .bolt-art { filter: brightness(1.47); }
 
-.treats { width: min(100%, 173px); margin-block-end: 15px; }
+.treats {
+  width: min(100%, 173px);
+  gap: var(--shelf-gap);
+  margin-block-end: var(--shelf-margin);
+}
+body[data-scene="inside"] .treats figcaption {
+  display: grid;
+  align-items: center;
+  min-height: var(--plate-label-height);
+}
 .treats::before {
   content: "";
   position: absolute;
@@ -322,6 +385,24 @@ body[data-playing] :is(.replay-notice, .replay-controls) {
   text-shadow: 0 2px 3px #050a10;
 }
 .verse p { font-size: inherit; }
+.song-quote,
+.verse .song-quote {
+  display: block;
+  width: fit-content;
+  max-width: min(100%, 56ch);
+  margin: .5rem auto .28rem;
+  padding: .23rem .65rem .3rem;
+  border-block-start: 1px dashed #907855;
+  border-radius: 2px 5px 2px 4px;
+  background: #e8d9b5;
+  color: #453342;
+  box-shadow: 0 2px 3px #050a1080;
+  font: italic 400 .82rem/1.3 var(--serif);
+  letter-spacing: .015em;
+  text-shadow: none;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
 .verse mark {
   padding: 0 .17em .04em;
   background: var(--lime);
@@ -342,25 +423,56 @@ body[data-playing] :is(.replay-notice, .replay-controls) {
   box-shadow: inset 0 2px 5px var(--shadow);
 }
 .answer-row input::placeholder { color: var(--muted-ink); opacity: 1; }
-.button {
-  color: var(--dark-ink);
-  background: #e2e9f1;
-  border: 1px solid #f1f6fc;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 2px #aebfce, 0 3px 5px var(--shadow);
+:is(.button, .quiet-button, select) {
+  color: var(--ticket-ink);
+  background-color: var(--ticket-paper);
+  border: 1px solid var(--ticket-edge);
+  border-radius: 3px 9px 3px 3px;
+  box-shadow: var(--ticket-shadow);
   font-weight: 800;
 }
-.button:hover { background: #f3f7fb; }
-.quiet-button {
-  background: transparent;
-  border: 0;
-  color: var(--soft-ink);
-  font-size: .89rem;
-  font-weight: 720;
-  text-decoration: underline;
-  text-underline-offset: .22em;
+.button { border-inline-start: 4px double var(--ticket-edge); }
+.button.primary { background-color: var(--ticket-pink); }
+:is(.button, .quiet-button, select):hover:not(:disabled, [aria-disabled="true"]) {
+  background-color: #fff8d2;
 }
-.quiet-button.hint-button, .quiet-button:hover { color: var(--ink); }
+:is(.button, .quiet-button, select):is(:disabled, [aria-disabled="true"]) {
+  color: #583b51;
+  background-color: #e9dbe2;
+  border-color: #927488;
+  box-shadow: 0 2px 0 #6a5265;
+}
+.quiet-button {
+  background-color: #ffe1f1;
+  border-style: dashed;
+  font-size: .89rem;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+select {
+  appearance: none;
+  color-scheme: light;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 34px 6px 10px;
+  background-image:
+    linear-gradient(45deg, transparent 48%, currentColor 52%),
+    linear-gradient(135deg, currentColor 48%, transparent 52%),
+    repeating-linear-gradient(to bottom, var(--ticket-edge) 0 3px, transparent 3px 6px);
+  background-position: right 15px center, right 10px center, right 28px top;
+  background-size: 5px 5px, 5px 5px, 1px 100%;
+  background-repeat: no-repeat;
+  font-family: inherit;
+  font-size: inherit;
+  text-overflow: ellipsis;
+}
+@media (forced-colors: active) {
+  select { appearance: auto; padding-inline-end: 8px; }
+  :is(.button, .quiet-button, select):is(:disabled, [aria-disabled="true"]) {
+    color: GrayText;
+    border-color: GrayText;
+  }
+}
 .hint-words { color: var(--ink); font-size: .94rem; font-weight: 700; }
 .hint-words:not(:empty), .feedback:not(:empty), .award {
   background: var(--field);
@@ -394,16 +506,7 @@ body[data-playing] :is(.replay-notice, .replay-controls) {
   gap: 8px;
   margin: 8px 0 5px;
 }
-.night-visits select {
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  background: var(--field);
-  color: var(--ink);
-  font: inherit;
-  text-overflow: ellipsis;
-}
+.night-visits select { width: 100%; }
 .night-visits :is(p, li span) { color: var(--soft-ink); }
 #night-feedback:not(:empty) { margin-top: 5px; }
 .night-visits :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
@@ -420,7 +523,7 @@ body[data-playing] :is(.replay-notice, .replay-controls) {
 .night-visits details { margin-top: 8px; }
 .night-visits summary { cursor: pointer; }
 .night-visits .quiet-button { display: block; text-align: left; }
-.night-visits .button:disabled { opacity: .65; cursor: wait; }
+.night-visits .button:disabled { cursor: wait; }
 
 body[data-playing] :is(.replay-notice, .replay-controls) { padding-inline: 25px; }
 body[data-playing] .masthead::before { background: none; }
@@ -428,7 +531,6 @@ body[data-playing] .replay-controls { margin-top: 16px; }
 body[data-playing] .stage { --portal-size: clamp(270px, min(35vw, calc(100svh - 345px)), 405px); margin-top: 10px; }
 body[data-playing] .portal { width: var(--portal-size); }
 body[data-playing] #ornament-count { display: none; }
-body[data-playing] .replay-controls .button[aria-disabled="true"] { box-shadow: inset 0 0 0 1px #475c70; }
 
 .trinket, .award-art { background: var(--ornament) center / contain no-repeat; }
 .trinket { filter: drop-shadow(0 2px 2px #030711c9); }
@@ -476,6 +578,7 @@ body[data-scene="inside"] .trinket.fresh { animation-name: pin-inside; }
     gap: 13px;
     max-width: 205px;
   }
+  body:not([data-playing]) .masthead h1 { line-height: 1.13; }
   body:not([data-playing]) .masthead h1 span { display: block; }
   body:not([data-playing]) .stage { margin-top: 0; }
 }
@@ -485,9 +588,14 @@ body[data-scene="inside"] .trinket.fresh { animation-name: pin-inside; }
   .masthead { min-height: 46px; }
   .masthead h1 { font-size: clamp(1.19rem, 4.8vw, 1.65rem); }
   .scene-status { padding: 4px 6px; font-size: .68rem; }
-  .stage { gap: 0; margin: 9px auto 8px; }
+  .stage {
+    --shelf-margin: 3px;
+    --shelf-gap: 4px;
+    --plate-label-height: calc(.61rem * 1.12 * 2 + 8px);
+    gap: 0;
+    margin: 9px auto 8px;
+  }
   .stage, body[data-playing] .stage { --portal-size: min(100%, 380px); }
-  body[data-scene="inside"] .visitor { bottom: 42px; height: 83%; }
   body[data-scene="inside"][data-empty="true"] .treats::after { bottom: calc(1em + 16% + 8px); }
   .progress { gap: 4px; }
   .progress h2 { padding: 3px; font-size: .68rem; }
@@ -495,12 +603,21 @@ body[data-scene="inside"] .trinket.fresh { animation-name: pin-inside; }
   .bolts { gap: 3px; }
   .bolt { min-height: 29px; }
   .bolt-art { max-width: 84px; }
-  .treats { margin-block-end: 3px; }
   .treats::before { inset: auto 0 14px; height: 8px; }
   .treats figcaption { font-size: .61rem; line-height: 1.12; text-align: center; }
   .card { padding: 14px 16px 9px; }
   .rule { font-size: .82rem; }
   .answer-row input { padding-inline: 9px; }
+  .trinket.fresh {
+    z-index: 1;
+    min-width: 16px;
+    min-height: 15px;
+    scale: 2.15;
+    filter:
+      drop-shadow(1px 0 0 #fff5cd) drop-shadow(-1px 0 0 #fff5cd)
+      drop-shadow(0 -1px 0 #fff5cd) drop-shadow(0 2px 2px #22102b);
+  }
+  body[data-scene="inside"] .trinket.fresh { scale: 1.7; }
   body[data-playing] :is(.replay-notice, .replay-controls) { padding-inline: 13px; }
 }
 

@@ -1,6 +1,6 @@
 "use strict";
 
-(async () => {
+(() => {
   const byId = (id) => document.getElementById(id);
   const door = document.body;
   const picker = byId("recording");
@@ -12,7 +12,6 @@
 
   const visits = Array.isArray(window.VISITS) ? window.VISITS : [];
   if (!visits.length) return;
-  await horseArtReady;
 
   const endings = {
     turned_away: ["away", "Mari has left", "You turned her away!"],

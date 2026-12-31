@@ -87,7 +87,7 @@ class ReplayExportTests(unittest.TestCase):
         visits = read_script(script)
         self.assertEqual([visit["id"] for visit in visits], [self.selected_id])
         visit = visits[0]
-        self.assertEqual(visit.keys(), self.selected_view.keys())
+        self.assertEqual(visit.keys(), self.selected_view.keys() - {"writing_next_verse"})
         self.assertEqual(visit["verse"], self.selected_view["verse"])
         self.assertEqual(visit["hints"], self.selected_view["hints"])
         self.assertEqual(visit["farewell"], self.selected_view["farewell"])
