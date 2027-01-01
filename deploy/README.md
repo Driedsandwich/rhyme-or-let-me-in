@@ -265,7 +265,8 @@ accepts a visit POST with its own `Origin` header and returns HTTP 201.
 ```
 
 Without “All checks passed.” at the end, close the URL, then put the production database back with
-the restore step at the end of this section. Fix the cause and run the block again.
+the restore step at the end of this section. Fix the cause, then start again from the disposable
+database step: the check opens visits, and the measurement pins an ornament.
 
 ```sh
 fly sprites config update -o "$ORG" "$SPRITE" --url-auth sprite
@@ -302,7 +303,7 @@ for successful responses. The load test sends one read per client from 20
 clients concurrently. The persistence probe adds one visit and lets it in to
 pin one ornament. There are at most 63 app HTTP attempts with the restart
 command. Exit 0 means all five checks completed and the ornament survived.
-Any error or omitted check yields exit 1 and a report. For the restart command,
+A check that still fails after its retries, or an omitted check, yields exit 1 and a report. For the restart command,
 Fly documents “releases the runtime but keeps the filesystem” and that the
 next request can wake the Sprite.
 [Sleep, wake and stop](https://docs.fly.io/sprites/concepts/lifecycle) · [URL request limits](https://docs.fly.io/sprites/sprites-2/overview#limits)
@@ -345,7 +346,8 @@ The house reads the same `MARI_GATEWAY`, `MARI_MODEL` and `MARI_REASONING` setti
 Without a working gateway, or after `MARI_DAILY_CALLS` model calls in a UTC day, the house
 answers from its written excuses. It keeps that count in `--db` (default `house.sqlite3`).
 
-Put this roster in the game’s `data/houses.json` and restart the game to load the list.
+Put this roster in the release’s `data/houses.json` on the Sprite before running the installer.
+The file in the repo is empty, so repeat this for every new release.
 
 ```json
 [

@@ -26,7 +26,7 @@ The [Mari Lwyd](https://www.horniman.ac.uk/story/the-mystery-of-mari-lwyd/) is a
 | Referee | Plain code, no AI. Picks the word Mari's next song must end on, checks your rhyme in a pronouncing dictionary and keeps score |
 | Songbook | 32 prewritten couplets. They open every visit and step in when the model lets her down |
 
-The model never decides who wins. Its two lines must rhyme with each other, finish on the referee's word and arrive within nine seconds. If they don't, Mari uses the songbook. The page tells you which you got: "Mari made this up just now", with the excuse she's answering, or "From her old songbook."
+The referee judges every rhyme. Mari's model never decides whether yours counts. Its two lines must rhyme with each other, finish on the referee's word and arrive within nine seconds. If they don't, Mari uses the songbook. The page tells you which you got: "Mari made this up just now", with the excuse she's answering, or "From her old songbook."
 
 ## Three ways to play
 
@@ -43,13 +43,13 @@ The model never decides who wins. Its two lines must rhyme with each other, fini
 | Persistent disk | Ornaments, scores and Mari's visits to other houses, in one SQLite file |
 | Service | Keeps the game running and restarts it if it stops |
 
-To see the connector working, open [/api/horse](https://mari-door-cav77.sprites.app/api/horse). Under `brain`, `lines_written` counts the AI songs Mari has used, and `last_ok_at` is when she last used one. Each time she answers you with a song of her own, the number goes up. The request itself is in [mari/brain.py](mari/brain.py): it goes to the connector's gateway with no key attached.
+To see the connector working, open [/api/horse](https://mari-door-cav77.sprites.app/api/horse). Under `brain`, `lines_written` counts the AI songs Mari has used, and `last_ok_at` is when she last used one. Each time she answers with a song of her own, at your door or a neighbour's, the number goes up. The request itself is in [mari/brain.py](mari/brain.py): it goes to the connector's gateway with no key attached.
 
 ## Your words
 
-When your visit ends, the game deletes what you typed and any songs the model wrote for you. If you wander off, the visit ends by itself after about ten minutes. If the Sprite is asleep by then, the words go when it next wakes.
+When your visit ends, the game deletes what you typed and any songs the model wrote for you from its database. If you wander off, the visit ends by itself after about ten minutes. If the Sprite is asleep by then, the words go when it next wakes.
 
-The model sees an accepted excuse when it writes Mari's reply. It never sees the ones that missed.
+The model sees an accepted excuse when it writes Mari's reply. It never sees the ones that missed. What the model's provider keeps is up to the provider.
 
 When you send Mari next door, no person is typing, so those conversations are kept and anyone can read them.
 
