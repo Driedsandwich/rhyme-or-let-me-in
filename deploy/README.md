@@ -97,7 +97,7 @@ in the registration step.
 [Service URLs](https://docs.fly.io/sprites/concepts/services#find-the-urls)
 
 ```sh
-URL=$(fly sprites url -o "$ORG" "$SPRITE")
+URL=$(fly sprites url -o "$ORG" "$SPRITE" | sed -n 's/^URL: *//p')
 URL=${URL%/}
 HTTP_URL="https://http--${SPRITE}--default--${ORG}.sprites.app"
 PUBLIC_ORIGINS="$URL,$HTTP_URL"
