@@ -1,18 +1,19 @@
 # Deploy Rhyme or Let Me In on Sprites 2
 
-Use this runbook once a human can sign in. Start with one Sprite and keep the
-organization at three Sprites or fewer, including stopped ones. Fly advertises
-“$1 welcome credit” that “lasts 7 days.” The monthly $5 allowance requires a
-card. Check the actual credit and expiry before creating the Sprite. If a
-screen requires a card, payment, or a paid plan, stop there. Hack-mas points to
-Fly's Free plan and lists a connector requirement for entries. This server
-deployment is independent of any entry.
+Use this runbook once a human can sign in. Keep the organization at three
+Sprites or fewer, including stopped ones. On January 1, 2027, the dashboard of a
+new organization offered a two-hour Sprites trial without a card and said the
+Sprite is destroyed after that. The Free plan needs a card and includes $5 of
+usage a month. Past $5 the organization moves to the Developer plan and pays for
+the month's usage, so give every Sprite a spend limit right after creating it
+and keep the limits under $5 in total. Check the plan screen yourself: these
+terms can change.
 [Sprites FAQ](https://fly.io/sprites/) · [Free limits](https://docs.fly.io/sprites/sprites-2/overview#limits) · [Hack-mas](https://fly.io/hackmas/)
 
 **[Human]** means a person signs in, approves exposure, or confirms an
 irreversible operation. **[Script]** means a command can run using that
 authorization. **[Credit]** means the step starts, wakes, uses, exposes, or
-retains metered resources that can draw down the $1. The default service restart
+retains metered resources that count toward the monthly $5. The default service restart
 policy keeps the app supervised. Leave Sprite sleep enabled for the first test.
 
 ## 0–10 min · Tools, login and budget
@@ -33,10 +34,10 @@ Fly shows “`curl -L https://fly.io/install.sh | sh`” and says “Check with
 [Install flyctl](https://docs.fly.io/flyctl/install#linux) · [Quickstart](https://docs.fly.io/sprites/quickstart)
 
 **[Human]** Complete the browser sign-in and any account consent. Use the slug
-of the organization with the welcome credit. New Sprites organizations start on
+of the organization that will own the Sprites. New Sprites organizations start on
 Sprites 2. If this is an existing Sprites 1 organization, an admin can use
 **Turn on Sprites 2** in Settings after reviewing its effect on new Sprites.
-Keep the card field empty and decline payment.
+Choose the plan and enter any card yourself.
 [Fly login](https://docs.fly.io/flyctl/cmd/fly_auth_login) · [Get access](https://docs.fly.io/sprites/sprites-2/overview#get-access)
 
 ```sh
@@ -47,15 +48,14 @@ fly auth login
 
 ```sh
 ORG=your-org-slug
-SPRITE=rhyme-play
+SPRITE=mari-door
 fly billing credits -o "$ORG"
 fly sprites list -o "$ORG"
 ```
 
 Fly says “what is left and when it expires” and shows `fly billing credits -o my-org`.
 The quickstart shows `fly sprites list -o my-org` after logging in.
-Use a free name and stop if the credit is unavailable or the organization
-already has three Sprites.
+Use a free name and stop if the organization already has three Sprites.
 [Credit reference](https://docs.fly.io/flyctl/cmd/fly_billing_credits) · [Quickstart](https://docs.fly.io/sprites/quickstart)
 
 ## 10–20 min · Create one small Sprite
@@ -70,8 +70,12 @@ metered by use.
 ```sh
 fly sprites create -o "$ORG" "$SPRITE" --max-cpus 1 --max-ram-gb 1 \
   --label rhyme-target --skip-console
+fly sprites spend-limit set -o "$ORG" "$SPRITE" 3.50
 fly sprites config -o "$ORG" "$SPRITE"
 ```
+
+The spend limit stops the Sprite when this month's usage reaches it. Usage is
+checked every few minutes, so leave a margin.
 
 Fly describes “Number of vCPUs the sprite can use,” “Memory the sprite can
 use,” `--label` and `--skip-console`. The lifecycle example uses
@@ -102,16 +106,13 @@ printf "export MARI_PUBLIC_ORIGIN='%s'\n" "$PUBLIC_ORIGINS"
 
 ### Create the model connector
 
-**[Human]** In the Fly dashboard, select your organization and open
-**Connectors** → **Add connection** → **Custom API**. The exact dashboard
-layout is unverified. Give the connection a name and enter the provider's
-OpenAI-compatible base URL, including the API version path if required
-(for example, `https://provider.example/v1`), the provider token, and where
-the provider expects the token. For bearer authentication, use the
-`Authorization` header with the `Bearer` prefix.
-
-The connector policy starts with access denied. Allow this Sprite and add
-`/chat/completions` as an allowed request path prefix. Save the connection.
+**[Human]** In the Fly dashboard, open **Sprites** → **Connectors** → add a
+**Custom API** connector. This can be done before the Sprite exists. Enter the
+provider's OpenAI-compatible base URL with its version path (for example,
+`https://provider.example/v1`), a connection name, the provider token and the
+`Bearer` prefix. Under Sprite access, limit it to a name prefix such as
+`mari-`. Save, then open the connector's policy and allow only the
+`/chat/completions` path if the screen offers path rules.
 Inside the Sprite, run the following with your connection name. When
 `match` is `connected`, copy `connector.gateway_base_url` for `MARI_GATEWAY`.
 Use the base URL as returned. The app appends `/chat/completions` itself.
